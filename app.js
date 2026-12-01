@@ -436,7 +436,14 @@ async function scanReceipt({ file, mailId } = {}) {
     path = await store.upload(file.type.startsWith('image/') ? await compressImage(file, 2000) : file, 'receipts');
   }
   toast('Bon wordt gelezen… (een paar seconden)');
-  const r = await store.invoke('lumar-ai', mailId ? { action: 'scan-receipt', mail_id: mailId } : { action: 'scan-receipt', path });
+  let r;
+  try { r = await store.invoke('lumar-ai', mailId ? { action: 'scan-receipt', mail_id: mailId } : { action: 'scan-receipt', path }); }
+  catch (err) {
+    // niet gelukt: formulier toch openen met de bon erbij, dan vul je het zelf in
+    toast(`Bon lezen lukte niet: ${err.message}`, 'bad');
+    if (path) { const f = purchaseForm({ receipt_path: path }); $('header', f.form)?.insertAdjacentHTML('afterend', '<div class="banner ai-banner">De AI kon de bon nu niet lezen. De bon is wel al bijgevoegd: vul de gegevens zelf in, of sluit dit venster en probeer het over een minuutje opnieuw.</div>'); }
+    return;
+  }
   const o = r.order || {}, receipt_path = path || r.source_path;
   const rows = [];
   for (const it of o.items || []) for (let q = 0; q < Math.max(1, Math.min(50, +it.quantity || 1)); q++) rows.push({ brand: (it.brand || '').trim(), model: (it.model || '').trim(), reference: it.reference || '', price: round2(n(it.unit_price)) });
@@ -2084,7 +2091,7 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 40;
+const APP_VERSION = 41;
 const APP_BUILD = '2026-12-01';
 let latestVersion = null, versionChecked = false;
 async function checkVersion() {

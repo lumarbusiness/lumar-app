@@ -2,7 +2,38 @@
 import { admin, cors, json, requireMember, HttpError, BUCKET } from '../_shared/common.ts';
 
 // Gratis: Google Gemini (GEMINI_API_KEY). Optioneel betaald: Anthropic (ANTHROPIC_API_KEY).
-const GEMINI_MODELS = [Deno.env.get('AI_MODEL'), 'gemini-flash-latest', 'gemini-2.5-flash'].filter(Boolean) as string[];
+// Meerdere gratis modellen: is er één overvol, dan probeert de app automatisch de volgende
+const GEMINI_MODELS = [...new Set([Deno.env.get('AI_MODEL'), 'gemini-flash-latest', 'gemini-2.5-flash', 'gemini-flash-lite-latest', 'gemini-2.5-flash-lite'].filter(Boolean))] as string[];
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+// Roept Gemini aan met herhaalpogingen; geeft de tekst van het antwoord terug
+async function callGemini(payload: unknown) {
+  const body = JSON.stringify(payload);
+  const errors: string[] = [];
+  for (const model of GEMINI_MODELS) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let res: Response, out: any;
+      try {
+        res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'x-goog-api-key': Deno.env.get('GEMINI_API_KEY')!, 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(45000) });
+        out = await res.json().catch(() => ({}));
+      } catch (e: any) { errors.push(`${model}: ${e?.name === 'TimeoutError' ? 'te traag' : e?.message}`); break; }
+      if (res.ok) {
+        const text = out?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || '').join('') || '';
+        if (text) return text;
+        errors.push(`${model}: leeg antwoord (${out?.candidates?.[0]?.finishReason || out?.promptFeedback?.blockReason || '?'})`); break;
+      }
+      const msg = out?.error?.message || res.statusText;
+      if (res.status === 400 && /api key|API_KEY/i.test(msg)) throw new HttpError(400, 'De GEMINI_API_KEY in Supabase klopt niet. Maak een nieuwe sleutel in Google AI Studio.');
+      errors.push(`${model}: ${res.status} ${msg}`);
+      // overvol of tijdelijk mislukt: kort wachten en nog één keer; anders meteen het volgende model
+      if ((res.status === 503 || res.status === 500 || /high demand|overloaded|unavailable/i.test(msg)) && attempt === 0) { await sleep(1500); continue; }
+      break;
+    }
+  }
+  console.error('Gemini mislukt', errors);
+  const busy = errors.every(e => /503|500|429|high demand|overloaded|quota|te traag/i.test(e));
+  throw new HttpError(busy ? 503 : 400, busy ? 'Google Gemini is op dit moment overvol (gratis versie). Probeer het over een minuutje opnieuw.' : 'AI: ' + errors.slice(-1)[0]);
+}
 
 const ORDER_TOOL = {
   name: 'record_order',
@@ -102,17 +133,8 @@ async function gemini(bytes: Uint8Array, mime: string, isText: boolean, prompt: 
   const parts: unknown[] = isText ? [{ text: new TextDecoder().decode(bytes).slice(0, 40000) }] : [{ inline_data: { mime_type: mime === 'image/jpg' ? 'image/jpeg' : mime, data: b64(bytes) } }];
   parts.push({ text: prompt });
   const body = JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: toGemini(ORDER_TOOL.input_schema) } });
-  let last = '';
-  for (const model of GEMINI_MODELS) {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'x-goog-api-key': Deno.env.get('GEMINI_API_KEY')!, 'content-type': 'application/json' }, body });
-    const out = await res.json();
-    if (res.status === 404) { last = out?.error?.message || 'model niet gevonden'; continue; }
-    if (res.status === 429) throw new HttpError(429, 'De gratis AI-limiet is even bereikt. Probeer het over een minuut opnieuw.');
-    if (!res.ok) throw new HttpError(400, 'AI: ' + (out?.error?.message || res.statusText));
-    const text = out?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || '').join('') || '';
-    try { return JSON.parse(text); } catch { throw new HttpError(400, 'De AI kon de bon niet lezen'); }
-  }
-  throw new HttpError(400, 'AI: ' + last);
+  const text = await callGemini(JSON.parse(body));
+  try { return JSON.parse(text.replace(/^```(?:json)?\s*|```\s*$/g, '')); } catch { throw new HttpError(400, 'De AI kon de bon niet lezen. Probeer een scherpere foto of de pdf.'); }
 }
 
 // Anthropic (alleen als je die sleutel zelf instelt; betaald)
@@ -136,16 +158,7 @@ async function claude(bytes: Uint8Array, mime: string, isText: boolean, prompt: 
 
 // Korte tekst (vertaling) zonder vast schema
 async function geminiText(prompt: string) {
-  let last = '';
-  for (const model of GEMINI_MODELS) {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'x-goog-api-key': Deno.env.get('GEMINI_API_KEY')!, 'content-type': 'application/json' }, body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2 } }) });
-    const out = await res.json();
-    if (res.status === 404) { last = out?.error?.message || 'model niet gevonden'; continue; }
-    if (res.status === 429) throw new HttpError(429, 'De gratis AI-limiet is even bereikt. Probeer het over een minuut opnieuw.');
-    if (!res.ok) throw new HttpError(400, 'AI: ' + (out?.error?.message || res.statusText));
-    return out?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || '').join('') || '';
-  }
-  throw new HttpError(400, 'AI: ' + last);
+  return await callGemini({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2 } });
 }
 async function claudeText(prompt: string) {
   const res = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': Deno.env.get('ANTHROPIC_API_KEY')!, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, body: JSON.stringify({ model: Deno.env.get('CLAUDE_MODEL') || 'claude-haiku-5-5', max_tokens: 800, messages: [{ role: 'user', content: prompt }] }) });
