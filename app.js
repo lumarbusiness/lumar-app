@@ -294,6 +294,44 @@ function purchaseForm(opts = {}) {
   return f;
 }
 
+// ───────────── Bankmutatie bekijken / bewerken ─────────────
+function bankEntryRef(e) {
+  const [kind, id] = String(e.reference_id || '').split(':');
+  const st = S();
+  if (kind === 'purchase' || kind === 'sale' || kind === 'refund') { const w = st.watches.find(x => x.id === id); return w ? { label: `${kind === 'sale' ? 'Verkoop' : kind === 'refund' ? 'Terugbetaling' : 'Inkoop'} ${wname(w)}`, action: 'watch', id } : null; }
+  if (kind === 'batch') { const b = st.purchase_batches.find(x => x.id === id); return b ? { label: `Bestelling${b.reference ? ' ' + b.reference : ''} (${b.platform || 'bundel'})`, go: 'voorraad/purchases' } : null; }
+  if (kind === 'expense') { const x = st.expenses.find(y => y.id === id); return x ? { label: `Uitgave: ${x.description}`, action: 'edit-expense', id } : null; }
+  if (kind) return { label: e.reference_id };
+  return null;
+}
+function bankOpen(id) {
+  const e = S().bank_entries.find(x => x.id === id); if (!e) return;
+  const manual = MANUAL_BANK_TYPES.includes(e.type) && !e.reference_id, ref = bankEntryRef(e);
+  const tx = bankTxs().find(t => t.matched === `bank_entries:${id}`);
+  const row = (l, v) => v ? `<div class="kv"><span>${l}</span><b>${v}</b></div>` : '';
+  const dlg = openDialog(`<div class="modal-body"><header><div><div class="eyebrow">Bankmutatie</div><h2>${signed(e.amount)}</h2></div><button type="button" class="x" data-close aria-label="Sluiten">×</button></header>
+    <div class="kvs">${row('Datum', fdate(e.date))}${row('Omschrijving', esc(e.description))}${row('Soort', BANK_TYPES[e.type] || e.type)}${row('Vennoot', esc(e.partner || ''))}${row('Hoort bij', ref ? (ref.action || ref.go ? `<button class="link" ${ref.action ? `data-action="${ref.action}" data-id="${ref.id}"` : `data-go="${ref.go}"`}>${esc(ref.label)} ›</button>` : esc(ref.label)) : '')}${row('Knab-transactie', tx ? `${fdate(tx.date)} · ${esc(tx.counterparty || '')} · ${signed(tx.amount)}` : '')}</div>
+    ${manual ? '' : `<div class="banner">Deze mutatie is automatisch gemaakt bij ${ref ? esc(ref.label.toLowerCase()) : 'een inkoop, verkoop of uitgave'}. Daarom kun je hem hier niet los verwijderen of wijzigen: dan zou de bank niet meer kloppen met de boekhouding. Pas hem aan via ${ref ? 'de inkoop, verkoop of uitgave zelf' : 'de bijbehorende inkoop, verkoop of uitgave'}${ref?.action || ref?.go ? ' (klik hierboven bij "Hoort bij")' : ''}.</div>`}
+    <footer class="row-actions">${manual ? `<button type="button" class="btn ghost danger-text" data-bdel>Verwijderen</button><button type="button" class="btn" data-bedit>Bewerken</button>` : ''}<button type="button" class="btn primary" data-close>Sluiten</button></footer></div>`, 'detail');
+  dlg.addEventListener('click', async ev => {
+    if (ev.target.closest('[data-action],[data-go]')) dlg.close();
+    if (ev.target.closest('[data-bdel]')) { dlg.close(); if (await confirmDialog('Mutatie verwijderen?', 'Deze bankmutatie wordt verwijderd.')) { await store.remove('bank_entries', id); render(); } }
+    if (ev.target.closest('[data-bedit]')) {
+      dlg.close();
+      const out = n(e.amount) < 0;
+      openForm({ eyebrow: 'Bankmutatie', title: 'Mutatie bewerken', submit: 'Opslaan',
+        fields: [
+          { name: 'date', label: 'Datum', type: 'date', value: e.date, required: true },
+          { name: 'amount', label: `Bedrag (€) · ${out ? 'af' : 'bij'}`, type: 'money', value: Math.abs(n(e.amount)), required: true },
+          { name: 'description', label: 'Omschrijving', wide: true, value: e.description, required: true },
+          ...(e.type.startsWith('owner') ? [{ name: 'partner', label: 'Vennoot', type: 'select', options: partners(), value: e.partner }] : []),
+        ],
+        onSubmit: async d => { const amt = round2(Math.abs(n(d.amount))); if (!amt) { toast('Vul een bedrag in', 'bad'); return false; } await store.update('bank_entries', id, { date: d.date, amount: out ? -amt : amt, description: d.description, ...(d.partner ? { partner: d.partner } : {}) }); toast('Mutatie opgeslagen'); render(); },
+      });
+    }
+  });
+}
+
 // ───────────── Knab (via Enable Banking): de echte bij- en afschrijvingen ─────────────
 const BANK_STATE_ID = '00000000-0000-4000-8000-00000000b41a';
 const bankState = () => (S().items || []).find(i => i.id === BANK_STATE_ID)?.data || {};
@@ -890,11 +928,25 @@ function addReceiptForm(table, id) {
   });
 }
 
-async function openFile(path) {
-  const win = window.open('', '_blank');
+// Bestand (bon, document, mailbijlage, OneDrive-bestand) bekijken in een venster in de app
+async function openFile(path, name = '') {
   const url = await store.fileUrl(path);
-  if (!url) { win?.close(); toast('Bestand niet gevonden', 'bad'); return; }
-  if (win) { if (url.startsWith('data:')) win.document.write(`<iframe src="${url}" style="border:0;width:100%;height:100%"></iframe>`); else win.location = url; }
+  if (!url) { toast('Bestand niet gevonden', 'bad'); return; }
+  viewFile({ url, name: name || path.split('/').pop(), path });
+}
+function viewFile({ url, name = 'Bestand', mime = '', path = '', webUrl = '' }) {
+  const ext = (name.match(/\.([a-z0-9]{2,5})$/i) || path.match(/\.([a-z0-9]{2,5})$/i) || [])[1]?.toLowerCase() || '';
+  const isImg = /^image\//.test(mime) || /^(jpe?g|png|webp|gif|heic|heif)$/.test(ext) || url.startsWith('data:image');
+  const isPdf = mime === 'application/pdf' || ext === 'pdf' || url.startsWith('data:application/pdf');
+  const isTxt = /^text\//.test(mime) || /^(txt|csv|eml)$/.test(ext);
+  const body = isImg ? `<div class="fv-img"><img src="${esc(url)}" alt="${esc(name)}"></div>`
+    : isPdf ? `<iframe class="fv-pdf" src="${esc(url)}#view=FitH" title="${esc(name)}"></iframe>`
+    : isTxt ? '<pre class="fv-txt">Laden…</pre>'
+    : `<div class="fv-none"><p>Dit bestand (${esc(ext || 'onbekend')}) kan niet in de app worden getoond.</p></div>`;
+  const dlg = openDialog(`<div class="modal-body fv"><header><div><div class="eyebrow">Bestand</div><h2>${esc(name)}</h2></div><button type="button" class="x" data-close aria-label="Sluiten">×</button></header>
+    ${body}
+    <footer class="row-actions"><a class="btn" href="${esc(url)}" download="${esc(name)}" target="_blank" rel="noopener">↓ Downloaden</a>${webUrl ? `<a class="btn" href="${esc(webUrl)}" target="_blank" rel="noopener">Openen in OneDrive ↗</a>` : `<a class="btn ghost" href="${esc(url)}" target="_blank" rel="noopener">Openen in nieuw tabblad ↗</a>`}<button type="button" class="btn primary" data-close>Sluiten</button></footer></div>`, 'detail fv-dlg');
+  if (isTxt) fetch(url).then(r => r.text()).then(t => { $('.fv-txt', dlg).textContent = t.slice(0, 200000); }).catch(() => { $('.fv-txt', dlg).textContent = 'Kon het bestand niet laden.'; });
 }
 
 // Openstaande post verwerken (bedrag ligt vast, zodat bank en boekhouding altijd gelijk lopen)
@@ -1146,7 +1198,7 @@ const pages = {
         ${pend.length ? `<ul class="list">${pend.map(p => `<li><div><b>${esc(p.description)}</b><small>${p.direction === 'in' ? 'Te ontvangen' : 'Te betalen'} · ${fdate(p.date)}</small></div><span class="${p.direction === 'in' ? 'good' : 'bad'}">${p.direction === 'in' ? '+' : '−'}${euro(p.amount)}</span><button class="btn small" data-action="settle" data-id="${p.id}">Verwerken</button></li>`).join('')}</ul>` : empty('Niets openstaand.')}
       </section>
       <section class="card flush"><div class="card-head pad"><h2>Mutaties</h2></div>
-        ${entries.length ? `<table class="table"><thead><tr><th>Datum</th><th>Omschrijving</th><th>Soort</th><th class="r">Bedrag</th><th></th></tr></thead><tbody>${entries.map(e => `<tr><td>${fdate(e.date)}</td><td>${esc(e.description)}</td><td><span class="chip">${BANK_TYPES[e.type] || e.type}</span></td><td class="r">${signed(e.amount)}</td><td class="r">${manual.includes(e.type) && !e.reference_id ? `<button class="x" data-action="delete-bank" data-id="${e.id}" title="Verwijderen">×</button>` : ''}</td></tr>`).join('')}</tbody></table>` : empty('Nog geen mutaties. Begin met de eerste storting van jullie startkapitaal.', '<button class="btn primary" data-action="bank-entry">＋ Storting</button>')}
+        ${entries.length ? `<table class="table"><thead><tr><th>Datum</th><th>Omschrijving</th><th>Soort</th><th class="r">Bedrag</th><th></th></tr></thead><tbody>${entries.map(e => `<tr data-action="bank-open" data-id="${e.id}" class="clickable"><td>${fdate(e.date)}</td><td>${esc(e.description)}</td><td><span class="chip">${BANK_TYPES[e.type] || e.type}</span></td><td class="r">${signed(e.amount)}</td><td class="r">${manual.includes(e.type) && !e.reference_id ? `<button class="x" data-action="delete-bank" data-id="${e.id}" title="Verwijderen">×</button>` : ''}</td></tr>`).join('')}</tbody></table>` : empty('Nog geen mutaties. Begin met de eerste storting van jullie startkapitaal.', '<button class="btn primary" data-action="bank-entry">＋ Storting</button>')}
       </section>`;
   },
 
@@ -2199,11 +2251,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 43;
+const APP_VERSION = 44;
 const APP_BUILD = '2026-12-01';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [44, '2026-12-01', 'Bonnen bekijken in de app, bankmutaties openen, mail filteren op afzender en in één keer negeren, mooiere keuzelijsten, OneDrive-mappen verbergen.'],
   [43, '2026-12-01', 'Instellingen opgesplitst in overzichtelijke subpagina\'s met extra uitleg.'],
   [42, '2026-12-01', 'Wishlist: plak een link, de app haalt merk, model, vraagprijs en foto\'s op.'],
   [41, '2026-12-01', 'Bon scannen betrouwbaarder: meerdere AI-modellen en de bon blijft bewaard als het mislukt.'],
@@ -2563,16 +2616,27 @@ Object.assign(pages, {
   inbox() {
     const all = items('mail'), f = ui.mailFilter;
     const q = (ui.mailSearch || '').toLowerCase();
-    const list = all.filter(m => (m.status || 'new') === f || f === 'all').filter(m => !q || `${m.subject} ${m.from} ${m.snippet}`.toLowerCase().includes(q)).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    const byStatus = all.filter(m => (m.status || 'new') === f || f === 'all');
+    const senders = Object.entries(byStatus.reduce((o, m) => { const k = mailSender(m.from); o[k] = (o[k] || 0) + 1; return o; }, {})).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'nl'));
+    if (ui.mailFrom && !senders.some(([k]) => k === ui.mailFrom)) ui.mailFrom = '';
+    const list = byStatus.filter(m => !ui.mailFrom || mailSender(m.from) === ui.mailFrom).filter(m => !q || `${m.subject} ${m.from} ${m.snippet}`.toLowerCase().includes(q)).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    const sel = ui.mailSel || (ui.mailSel = new Set());
+    for (const id of [...sel]) if (!list.some(m => m.id === id)) sel.delete(id);
+    const shown = list.slice(0, 200), allSel = shown.length > 0 && shown.every(m => sel.has(m.id));
     if (all.some(m => m.status === 'linked' && m.linked && mailTarget(m) === null)) setTimeout(async () => { await cleanupMailLinks(); render(); }, 0);
     const cnt = s => all.filter(m => (m.status || 'new') === s).length;
     const ready = integ?.gmail?.connected;
     return head('Mail', 'Bonnen en bevestigingen uit Gmail. Koppel ze aan een inkoop of uitgave.') + itemsBanner() + `
       ${gmailStale() ? GMAIL_STALE_HTML : ''}
       ${!ready ? `<div class="banner">Gmail is nog niet gekoppeld. Dat doe je bij <a class="link" data-go="instellingen/set-integrations">Instellingen → Koppelingen</a>.</div>` : ''}
-      <div class="toolbar"><input class="search" id="mailSearch" placeholder="Zoek op onderwerp, afzender of tekst…" value="${esc(ui.mailSearch || '')}">${tabsHtml('mailFilter', [['new', 'Nieuw', cnt('new')], ['linked', 'Gekoppeld', cnt('linked')], ['ignored', 'Genegeerd', cnt('ignored')], ['all', 'Alles', all.length]])}</div>
-      ${list.length ? `<div class="card flush mail-list">${list.slice(0, 200).map(m => `<div class="mail-row ${(m.status || 'new') !== 'new' ? 'done' : ''}" data-action="mail-open" data-id="${m.id}">
-          <div class="mail-from">${esc(mailSender(m.from))}</div>
+      <div class="toolbar"><input class="search" id="mailSearch" placeholder="Zoek op onderwerp, afzender of tekst…" value="${esc(ui.mailSearch || '')}">
+        <select class="sel" data-uikey="mailFrom" title="Filter op afzender"><option value="">Alle afzenders (${byStatus.length})</option>${senders.map(([k, c]) => `<option value="${esc(k)}" ${ui.mailFrom === k ? 'selected' : ''}>${esc(k)} (${c})</option>`).join('')}</select>
+        ${tabsHtml('mailFilter', [['new', 'Nieuw', cnt('new')], ['linked', 'Gekoppeld', cnt('linked')], ['ignored', 'Genegeerd', cnt('ignored')], ['all', 'Alles', all.length]])}</div>
+      ${list.length ? `<div class="mail-bulk ${sel.size ? 'on' : ''}"><label class="check"><input type="checkbox" data-mailall ${allSel ? 'checked' : ''}> ${sel.size ? `<b>${sel.size} geselecteerd</b>` : `Alles selecteren${ui.mailFrom ? ` van ${esc(ui.mailFrom)}` : ''}`}</label>
+        ${sel.size ? `<button class="btn small" data-action="mail-bulk" data-to="ignored">Negeren</button><button class="btn small ghost" data-action="mail-bulk" data-to="new">Terug naar Nieuw</button><button class="link" data-action="mail-bulk" data-to="clear">Selectie wissen</button>` : ''}</div>
+        <div class="card flush mail-list">${shown.map(m => `<div class="mail-row ${(m.status || 'new') !== 'new' ? 'done' : ''} ${sel.has(m.id) ? 'sel' : ''}" data-action="mail-open" data-id="${m.id}">
+          <label class="mail-check" data-noswipe><input type="checkbox" data-mailsel="${m.id}" ${sel.has(m.id) ? 'checked' : ''}></label>
+          <div class="mail-from"><button class="link-plain" data-action="mail-from" data-from="${esc(mailSender(m.from))}" title="Alleen mails van deze afzender">${esc(mailSender(m.from))}</button></div>
           <div class="mail-main"><b>${esc(m.subject || '(geen onderwerp)')}</b> <span class="muted">— ${esc(cleanMail(m.snippet, true).slice(0, 160))}</span></div>
           <div class="mail-meta">${mailFiles(m).some(f => f.mime !== 'text/plain') ? '<span title="Bijlage">📎</span>' : ''}${m.amounts?.length ? `<span class="badge">${euro(m.amounts[0])}</span>` : ''}${m.status === 'linked' ? (t => t === null ? '<span class="chip warn">koppeling weg</span>' : `<span class="chip ps-posted" title="${esc(t?.label || '')}">gekoppeld${t ? ' · ' + esc(t.kind || 'item') : ''}</span>`)(mailTarget(m)) : ''}<small>${fdate(String(m.date).slice(0, 10))}</small></div>
         </div>`).join('')}</div>${list.length > 200 ? '<p class="muted">De nieuwste 200 worden getoond. Gebruik de zoekbalk om oudere mails te vinden.</p>' : ''}` : empty(ready ? 'Geen mails in deze lijst.' : 'Nog geen mails binnengekomen.')}`;
@@ -2694,6 +2758,13 @@ document.addEventListener('click', async e => {
   const f = await odPick({ kind: b.dataset.kind, any: !!b.dataset.any }); if (f && inp) setOdFile(inp, f);
 }, true);
 document.addEventListener('change', e => { if (e.target.matches?.('input[type=file]') && e.target.files?.length) clearOdFile(e.target); }, true);
+// Mail: aanvinken zonder de mail te openen
+document.addEventListener('click', e => { if (e.target.closest('.mail-check, .mail-bulk label')) e.stopPropagation(); }, true);
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.matches?.('[data-mailsel]')) { const sel = ui.mailSel || (ui.mailSel = new Set()); t.checked ? sel.add(t.dataset.mailsel) : sel.delete(t.dataset.mailsel); render(); }
+  if (t.matches?.('[data-mailall]')) { const ids = [...document.querySelectorAll('[data-mailsel]')].map(x => x.dataset.mailsel); ui.mailSel = t.checked ? new Set(ids) : new Set(); render(); }
+});
 
 // Waaraan is een OneDrive-bestand gekoppeld? (via de synchronisatie-administratie: OneDrive-id → bestand in de app → inkoop/uitgave/…)
 let odRows = null; // [{path, remote_id}] uit sync_log
@@ -2754,16 +2825,35 @@ Object.assign(pages, {
     const searching = od.search !== null;
     const data = searching ? od.search : od.cache[cur.id];
     if (!searching && !data && od.loading !== cur.id && !od.error) setTimeout(() => odLoad(cur.id), 0);
-    const items = (data?.children || []).slice().sort((a, b) => (b.folder - a.folder) || a.name.localeCompare(b.name, 'nl'));
-    return head('OneDrive', 'Jullie bestanden, rechtstreeks uit OneDrive.', `<button class="btn" data-action="od-refresh" title="Vernieuwen">↻</button><button class="btn" data-action="od-mkdir">＋ Map</button><label class="btn primary">⤒ Uploaden<input type="file" id="odUpload" multiple hidden></label>`) + `
+    const hidden = odHidden(), hiddenIds = new Set(hidden.map(h => h.id));
+    const allItems = (data?.children || []).slice().sort((a, b) => (b.folder - a.folder) || a.name.localeCompare(b.name, 'nl'));
+    const hiddenHere = allItems.filter(f => hiddenIds.has(f.id));
+    const items = ui.odShowHidden ? allItems : allItems.filter(f => !hiddenIds.has(f.id));
+    return head('OneDrive', 'Jullie bestanden, rechtstreeks uit OneDrive.', `${hidden.length ? `<button class="btn" data-action="od-hidden" title="Verborgen mappen">👁 Verborgen (${hidden.length})</button>` : ''}<button class="btn" data-action="od-refresh" title="Vernieuwen">↻</button><button class="btn" data-action="od-mkdir">＋ Map</button><label class="btn primary">⤒ Uploaden<input type="file" id="odUpload" multiple hidden></label>`) + `
       <div class="toolbar"><input class="search" id="odSearch" placeholder="Zoek in OneDrive… (Enter)" value="${esc(ui.odQuery || '')}">
         <div class="crumbs">${searching ? `<button class="link" data-action="od-clear">← Terug naar mappen</button> <span class="muted">Zoekresultaten voor "${esc(ui.odQuery)}"</span>` : ui.odStack.map((c, i) => `${i ? '<span class="muted">›</span>' : ''}<button class="link ${i === ui.odStack.length - 1 ? 'here' : ''}" data-action="od-crumb" data-i="${i}">${esc(c.name)}</button>`).join(' ')}</div></div>
       ${od.error ? `<div class="banner">${esc(od.error)}</div>` : ''}
       ${!data ? empty('Laden…') : items.length ? `<div class="card flush"><table class="table files"><thead><tr><th>Naam</th><th>Gewijzigd</th><th class="r">Grootte</th><th></th></tr></thead><tbody>
-        ${items.map(f => `<tr data-action="${f.folder ? 'od-open' : 'od-file'}" data-id="${esc(f.id)}" data-name="${esc(f.name)}"><td><span class="ficon">${fileIcon(f)}</span><b>${esc(f.name)}</b>${f.folder ? '' : odLinkBadges(f)}${f.folder && f.childCount != null ? ` <small class="muted">${f.childCount} items</small>` : ''}${searching && f.path ? `<br><small class="muted">${esc(decodeURIComponent(String(f.path).replace(/^\/drive\/root:?/, '') || '/'))}</small>` : ''}</td><td>${f.modified ? new Date(f.modified).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' }) : ''}</td><td class="r">${f.folder ? '' : fileSize(f.size)}</td><td class="r">${f.folder ? '<span class="chev">›</span>' : `<button class="link" data-action="od-dl" data-id="${esc(f.id)}" title="Downloaden">⤓</button>`}</td></tr>`).join('')}
-      </tbody></table></div>` : empty(searching ? 'Niets gevonden.' : 'Deze map is leeg.')}`;
+        ${items.map(f => `<tr data-action="${f.folder ? 'od-open' : 'od-file'}" data-id="${esc(f.id)}" data-name="${esc(f.name)}" class="${hiddenIds.has(f.id) ? 'od-hid' : ''}"><td><span class="ficon">${fileIcon(f)}</span><b>${esc(f.name)}</b>${hiddenIds.has(f.id) ? ' <span class="chip">verborgen</span>' : ''}${f.folder ? '' : odLinkBadges(f)}${f.folder && f.childCount != null ? ` <small class="muted">${f.childCount} items</small>` : ''}${searching && f.path ? `<br><small class="muted">${esc(decodeURIComponent(String(f.path).replace(/^\/drive\/root:?/, '') || '/'))}</small>` : ''}</td><td>${f.modified ? new Date(f.modified).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' }) : ''}</td><td class="r">${f.folder ? '' : fileSize(f.size)}</td><td class="r">${f.folder ? `<button class="link od-eye" data-action="${hiddenIds.has(f.id) ? 'od-unhide' : 'od-hide'}" data-id="${esc(f.id)}" data-name="${esc(f.name)}" title="${hiddenIds.has(f.id) ? 'Weer tonen' : 'Verbergen in de app'}">${hiddenIds.has(f.id) ? 'Tonen' : 'Verbergen'}</button><span class="chev">›</span>` : `<button class="link" data-action="od-dl" data-id="${esc(f.id)}" title="Downloaden">⤓</button>`}</td></tr>`).join('')}
+      </tbody></table></div>${hiddenHere.length && !searching ? `<p class="muted small od-hidnote">${hiddenHere.length} ${hiddenHere.length === 1 ? 'map' : 'mappen'} verborgen in deze map. <button class="link" data-action="od-toggle-hidden">${ui.odShowHidden ? 'Verborgen mappen weer verbergen' : 'Toch tonen'}</button></p>` : ''}` : empty(searching ? 'Niets gevonden.' : hiddenHere.length ? `Alle mappen hier zijn verborgen. <button class="link" data-action="od-toggle-hidden">Toch tonen</button>` : 'Deze map is leeg.')}`;
   },
 });
+
+// OneDrive-mappen verbergen (alleen in de app, voor iedereen in het team; in OneDrive zelf verandert niets)
+const odHidden = () => Array.isArray(S().settings.od_hidden) ? S().settings.od_hidden : [];
+async function setOdHidden(list) { await store.setSetting('od_hidden', list); render(); }
+function odHiddenDialog() {
+  const list = odHidden();
+  const dlg = openDialog(`<div class="modal-body"><header><div><div class="eyebrow">OneDrive</div><h2>Verborgen mappen</h2></div><button type="button" class="x" data-close aria-label="Sluiten">×</button></header>
+    <p class="muted">Deze mappen zie je niet in de OneDrive-verkenner van de app. In OneDrive zelf staan ze er gewoon nog.</p>
+    ${list.length ? `<ul class="list">${list.map(h => `<li><span>📁 ${esc(h.name)}${h.path ? `<small class="muted"> · ${esc(h.path)}</small>` : ''}</span><button class="btn small" data-odunhide="${esc(h.id)}">Weer tonen</button></li>`).join('')}</ul>` : '<p class="muted">Er zijn geen verborgen mappen.</p>'}
+    <footer class="row-actions">${list.length > 1 ? '<button type="button" class="btn ghost" data-odunhide="*">Alles weer tonen</button>' : ''}<button type="button" class="btn primary" data-close>Sluiten</button></footer></div>`, 'sheet');
+  dlg.addEventListener('click', async e => {
+    const b = e.target.closest('[data-odunhide]'); if (!b) return;
+    await setOdHidden(b.dataset.odunhide === '*' ? [] : odHidden().filter(h => h.id !== b.dataset.odunhide));
+    dlg.close(); toast('Map weer zichtbaar');
+  });
+}
 
 // ───────────── Klikken ─────────────
 document.addEventListener('click', async e => {
@@ -2782,6 +2872,7 @@ document.addEventListener('click', async e => {
       case 'app-update': updateApp(); break;
       case 'bank-connect': { const r = await store.invoke('lumar-bank', { action: 'connect' }); location.href = r.url; break; }
       case 'bank-sync': bankSync(); break;
+      case 'bank-open': bankOpen(id); break;
       case 'bank-all': ui.bankAll = true; render(); break;
       case 'tx-ignore': await setTx(id, 'ignored'); toast('Genegeerd'); render(); break;
       case 'tx-book': txBookForm(id); break;
@@ -2812,9 +2903,26 @@ document.addEventListener('click', async e => {
       case 'od-crumb': ui.odStack = ui.odStack.slice(0, +a.dataset.i + 1); render(); break;
       case 'od-refresh': odRows = null; await odLoad(odCur().id, true); toast('Vernieuwd'); break;
       case 'od-clear': od.search = null; ui.odQuery = ''; render(); break;
-      case 'od-file': case 'od-dl': { const win = window.open('', '_blank'); try { const r = await store.invoke('lumar-integrations', { action: 'od-download', itemId: id }); const u = a.dataset.action === 'od-dl' ? r.url : (r.webUrl || r.url); if (win && u) win.location = u; else win?.close(); } catch (err) { win?.close(); throw err; } break; }
+      case 'od-file': {
+        const name = a.dataset.name || 'Bestand';
+        try { const r = await store.invoke('lumar-integrations', { action: 'od-download', itemId: id }); if (r.url) viewFile({ url: r.url, name, webUrl: r.webUrl }); else if (r.webUrl) window.open(r.webUrl, '_blank'); }
+        catch (err) { throw err; }
+        break;
+      }
+      case 'od-hide': { const where = ui.odStack.map(c => c.name).join(' › '); await setOdHidden([...odHidden().filter(h => h.id !== id), { id, name: a.dataset.name, path: where }]); toast(`"${a.dataset.name}" verborgen. Terughalen kan via 👁 Verborgen.`); break; }
+      case 'od-unhide': await setOdHidden(odHidden().filter(h => h.id !== id)); toast('Map weer zichtbaar'); break;
+      case 'od-hidden': odHiddenDialog(); break;
+      case 'od-toggle-hidden': ui.odShowHidden = !ui.odShowHidden; render(); break;
+      case 'od-dl': { const win = window.open('', '_blank'); try { const r = await store.invoke('lumar-integrations', { action: 'od-download', itemId: id }); const u = a.dataset.action === 'od-dl' ? r.url : (r.webUrl || r.url); if (win && u) win.location = u; else win?.close(); } catch (err) { win?.close(); throw err; } break; }
       case 'od-mkdir': openForm({ eyebrow: 'OneDrive', title: 'Nieuwe map', submit: 'Aanmaken', fields: [{ name: 'name', label: 'Naam van de map', required: true, wide: true }], onSubmit: async d => { await store.invoke('lumar-integrations', { action: 'od-mkdir', parentId: odCur().id || null, name: d.name }); await odLoad(odCur().id, true); toast('Map aangemaakt'); } }); break;
       case 'mail-expense': { $('dialog.detail')?.close(); const m = itemById(id); const f = mailFiles(m).find(x => x.mime !== 'text/plain') || mailFiles(m)[0]; expenseForm({ description: m.subject, amount: m.amounts?.[0], receipt_path: f?.path, after: e => saveItem('mail', id, { status: 'linked', linked: e?.id ? `expenses:${e.id}` : null, linked_file: f?.path }) }); break; }
+      case 'mail-from': ui.mailFrom = a.dataset.from; ui.mailSel = new Set(); render(); break;
+      case 'mail-bulk': {
+        const ids = [...(ui.mailSel || [])], to = a.dataset.to;
+        if (to === 'clear' || !ids.length) { ui.mailSel = new Set(); render(); break; }
+        for (let i = 0; i < ids.length; i += 10) await Promise.all(ids.slice(i, i + 10).map(mid => saveItem('mail', mid, { status: to })));
+        ui.mailSel = new Set(); toast(`${ids.length} ${ids.length === 1 ? 'mail' : 'mails'} ${to === 'ignored' ? 'genegeerd' : 'teruggezet'}`); render(); break;
+      }
       case 'mail-ignore': $('dialog.detail')?.close(); await saveItem('mail', id, { status: 'ignored' }); render(); break;
       case 'mail-reset': $('dialog.detail')?.close(); await saveItem('mail', id, { status: 'new' }); render(); break;
       case 'mail-unlink': $('dialog.detail')?.close(); await unlinkMail(id); render(); break;
@@ -2873,7 +2981,7 @@ document.addEventListener('click', async e => {
       case 'watch-cost': inDetail?.close(); expenseForm({ watch_id: id, capitalized: true, category: 'Reparatie & service' }); break;
       case 'doc': inDetail?.close(); docForm(null, a.dataset.watch ? { watch_id: a.dataset.watch } : {}); break;
       case 'edit-doc': inDetail?.close(); docForm(id); break;
-      case 'file': await openFile(a.dataset.path); break;
+      case 'file': await openFile(a.dataset.path, a.dataset.name || a.closest('tr')?.querySelector('b')?.textContent || ''); break;
       case 'settle': settleForm(id); break;
       case 'bank-entry': bankEntryForm(); break;
       case 'balance': balanceForm(); break;
@@ -2899,8 +3007,8 @@ document.addEventListener('input', e => {
   if (inputs.length === 2) { const o = inputs.find(i => i !== sh); o.value = round2(100 - Math.max(0, Math.min(100, n(sh.value)))); }
 });
 document.addEventListener('change', async e => {
-  const p = e.target.closest('select.period');
-  if (p) { ui[p.dataset.uikey] = p.value; render(); return; }
+  const p = e.target.closest('select[data-uikey]');
+  if (p) { ui[p.dataset.uikey] = p.value; if (p.dataset.uikey === 'mailFrom') ui.mailSel = new Set(); render(); return; }
   const sh = e.target.closest('[data-share]');
   if (sh) {
     const inputs = [...document.querySelectorAll('[data-share]')];
