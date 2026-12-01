@@ -1,0 +1,4 @@
+-- Website: horloges die onderweg zijn (status 'incoming') krijgen het label 'Binnenkort' (status 'soon')
+-- en kunnen dan nog niet geboden worden (wel interesse). Doorgevoerd op 2026-12-01.
+-- web_catalog: case ... when w.status='incoming' then 'soon' ...
+-- web_place_bid: status in ('in_stock','customer_returning')
