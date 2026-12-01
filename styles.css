@@ -723,3 +723,5 @@ a.chip { text-decoration: none; }
   .modal-body > header h2 { font-size: 21px; margin: 2px 0 2px; }
   .modal footer { position: sticky; bottom: -14px; margin: 16px -16px -14px; padding: 12px 16px 14px; border-radius: 0 0 20px 20px; background: var(--card); }
 }
+.version-row { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+.version-row b { font-family: var(--serif); font-size: 20px; }

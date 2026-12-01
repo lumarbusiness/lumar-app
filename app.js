@@ -1132,7 +1132,7 @@ const pages = {
   settings() {
     const s = S().settings;
     const official = isOfficial(s);
-    return head('Instellingen') + settingsTeam() + settingsDevices() + `
+    return head('Instellingen') + settingsVersion() + settingsTeam() + settingsDevices() + `
       <section class="card"><div class="card-head"><h2>Bedrijfsvorm</h2><span class="chip ${official ? 'ps-posted' : ''}">${official ? 'Ingeschreven bij de KvK' : 'Nog geen officieel bedrijf'}</span></div>
         <div class="choice">
           <label class="check"><input type="radio" name="bstatus" data-setting="business_status" value="informal" ${official ? '' : 'checked'}> <span><b>Nog geen officieel bedrijf</b><br><span class="muted">Geen btw en geen ondernemersaftrek: de app rekent niets met btw of inkomstenbelasting, en de pagina's Btw-aangifte en Belastingen zijn verborgen. Inkoop, verkoop, winst en de winstverdeling werken gewoon.</span></span></label>
@@ -2009,6 +2009,33 @@ async function loadDevices() {
   if (store.mode !== 'cloud') { devices = []; return; }
   try { devices = await store.rpc('device_overview'); } catch { devices = null; }
 }
+// ───────────── Versie van de app ─────────────
+// Wordt bij elke update samen met CACHE in sw.js opgehoogd
+const APP_VERSION = 36;
+const APP_BUILD = '2026-12-01';
+let latestVersion = null, versionChecked = false;
+async function checkVersion() {
+  versionChecked = true;
+  try {
+    const txt = await fetch(`sw.js?t=${Date.now()}`, { cache: 'no-store' }).then(r => r.text());
+    latestVersion = +(txt.match(/lumar-v(\d+)/) || [])[1] || null;
+  } catch { latestVersion = null; }
+  if (route.page === 'settings') render();
+}
+function settingsVersion() {
+  if (!versionChecked) checkVersion();
+  const nieuw = latestVersion && latestVersion > APP_VERSION;
+  const mode = (matchMedia('(display-mode: standalone)').matches || navigator.standalone) ? 'app op beginscherm' : 'browser';
+  return `<section class="card"><div class="card-head"><h2>Versie</h2>${nieuw ? '<button class="btn small primary" data-action="app-update">Bijwerken</button>' : ''}</div>
+    <div class="version-row"><b>LUMAR v${APP_VERSION}</b><span class="muted">bijgewerkt ${fdate(APP_BUILD)} · ${mode}</span></div>
+    <p class="muted small">${nieuw ? `<span class="bad">Er staat een nieuwere versie klaar (v${latestVersion}).</span> Tik op Bijwerken.` : latestVersion ? '✓ Je hebt de nieuwste versie.' : 'Controleren op updates…'}</p></section>`;
+}
+async function updateApp() {
+  try { const regs = await navigator.serviceWorker?.getRegistrations(); for (const r of regs || []) await r.update(); } catch {}
+  try { for (const k of await caches.keys()) await caches.delete(k); } catch {}
+  location.reload();
+}
+
 function settingsDevices() {
   if (store.mode !== 'cloud') return '';
   const list = devices || [];
@@ -2459,6 +2486,7 @@ document.addEventListener('click', async e => {
     switch (a.dataset.action) {
       case 'apps-sheet': appsSheet(); break;
       case 'scan-receipt': pickReceipt(); break;
+      case 'app-update': updateApp(); break;
       case 'bank-connect': { const r = await store.invoke('lumar-bank', { action: 'connect' }); location.href = r.url; break; }
       case 'bank-sync': bankSync(); break;
       case 'bank-all': ui.bankAll = true; render(); break;
