@@ -929,24 +929,75 @@ function addReceiptForm(table, id) {
 }
 
 // Bestand (bon, document, mailbijlage, OneDrive-bestand) bekijken in een venster in de app
-async function openFile(path, name = '') {
-  const url = await store.fileUrl(path);
-  if (!url) { toast('Bestand niet gevonden', 'bad'); return; }
-  viewFile({ url, name: name || path.split('/').pop(), path });
+const extOf = s => (String(s || '').match(/\.([a-z0-9]{2,5})(?:$|\?)/i) || [])[1]?.toLowerCase() || '';
+async function sniffType(blob, name) {
+  const head = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
+  const h = String.fromCharCode(...head);
+  if (h.startsWith('%PDF')) return 'application/pdf';
+  if (head[0] === 0xff && head[1] === 0xd8) return 'image/jpeg';
+  if (h.startsWith('\x89PNG')) return 'image/png';
+  if (h.startsWith('RIFF')) return 'image/webp';
+  const e = extOf(name);
+  return blob.type && blob.type !== 'application/octet-stream' ? blob.type : e === 'pdf' ? 'application/pdf' : /^(txt|eml|csv)$/.test(e) ? 'text/plain' : blob.type || '';
 }
-function viewFile({ url, name = 'Bestand', mime = '', path = '', webUrl = '' }) {
-  const ext = (name.match(/\.([a-z0-9]{2,5})$/i) || path.match(/\.([a-z0-9]{2,5})$/i) || [])[1]?.toLowerCase() || '';
-  const isImg = /^image\//.test(mime) || /^(jpe?g|png|webp|gif|heic|heif)$/.test(ext) || url.startsWith('data:image');
-  const isPdf = mime === 'application/pdf' || ext === 'pdf' || url.startsWith('data:application/pdf');
-  const isTxt = /^text\//.test(mime) || /^(txt|csv|eml)$/.test(ext);
-  const body = isImg ? `<div class="fv-img"><img src="${esc(url)}" alt="${esc(name)}"></div>`
-    : isPdf ? `<iframe class="fv-pdf" src="${esc(url)}#view=FitH" title="${esc(name)}"></iframe>`
-    : isTxt ? '<pre class="fv-txt">Laden…</pre>'
-    : `<div class="fv-none"><p>Dit bestand (${esc(ext || 'onbekend')}) kan niet in de app worden getoond.</p></div>`;
+async function openFile(path, name = '') {
+  const label = name || path.split('/').pop();
+  try {
+    const blob = await store.fileBlob(path);
+    if (!blob) { toast('Bestand niet gevonden', 'bad'); return; }
+    await viewBlob(blob, label, path);
+  } catch (err) { toast(`Bestand openen lukte niet: ${err.message}`, 'bad'); }
+}
+async function viewBlob(blob, name, path = '', extra = {}) {
+  const type = await sniffType(blob, path || name);
+  // mailtekst als bon: netjes opgemaakt als document
+  if (type.startsWith('text/')) {
+    const mail = (S().items || []).find(i => i.module === 'mail' && (i.data?.body_path === path || i.data?.linked_file === path))?.data;
+    return viewMailDoc(await blob.text(), mail, name);
+  }
+  const url = URL.createObjectURL(type ? new Blob([blob], { type }) : blob);
+  const fname = /\.[a-z0-9]{2,5}$/i.test(name) ? name : `${name}${type === 'application/pdf' ? '.pdf' : type.startsWith('image/') ? '.' + type.split('/')[1].replace('jpeg', 'jpg') : ''}`;
+  const body = type.startsWith('image/') ? `<div class="fv-img"><img src="${url}" alt="${esc(name)}"></div>`
+    : type === 'application/pdf' ? `<iframe class="fv-pdf" src="${url}#view=FitH" title="${esc(name)}"></iframe>`
+    : `<div class="fv-none"><p>Dit bestand kan niet in de app worden getoond. Download het om het te openen.</p></div>`;
   const dlg = openDialog(`<div class="modal-body fv"><header><div><div class="eyebrow">Bestand</div><h2>${esc(name)}</h2></div><button type="button" class="x" data-close aria-label="Sluiten">×</button></header>
     ${body}
-    <footer class="row-actions"><a class="btn" href="${esc(url)}" download="${esc(name)}" target="_blank" rel="noopener">↓ Downloaden</a>${webUrl ? `<a class="btn" href="${esc(webUrl)}" target="_blank" rel="noopener">Openen in OneDrive ↗</a>` : `<a class="btn ghost" href="${esc(url)}" target="_blank" rel="noopener">Openen in nieuw tabblad ↗</a>`}<button type="button" class="btn primary" data-close>Sluiten</button></footer></div>`, 'detail fv-dlg');
-  if (isTxt) fetch(url).then(r => r.text()).then(t => { $('.fv-txt', dlg).textContent = t.slice(0, 200000); }).catch(() => { $('.fv-txt', dlg).textContent = 'Kon het bestand niet laden.'; });
+    <footer class="row-actions"><a class="btn" href="${url}" download="${esc(fname)}">↓ Downloaden</a>${extra.webUrl ? `<a class="btn" href="${esc(extra.webUrl)}" target="_blank" rel="noopener">Openen in OneDrive ↗</a>` : `<a class="btn ghost" href="${url}" target="_blank" rel="noopener">Openen in nieuw tabblad ↗</a>`}<button type="button" class="btn primary" data-close>Sluiten</button></footer></div>`, 'detail fv-dlg');
+  dlg.addEventListener('close', () => setTimeout(() => URL.revokeObjectURL(url), 60000));
+}
+// Een bevestigingsmail (zonder pdf) tonen als bon op papier, met "Opslaan als pdf"
+function viewMailDoc(text, mail, name) {
+  const body = typeof cleanMail === 'function' ? cleanMail(text) : text;
+  const when = mail?.date ? new Date(mail.date).toLocaleString('nl-NL', { dateStyle: 'long', timeStyle: 'short' }) : '';
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(mail?.subject || name)}</title><style>
+    body{font:14px/1.55 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1b1a17;margin:0;background:#fff}
+    .doc{max-width:720px;margin:0 auto;padding:36px 40px}
+    .top{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #1b1a17;padding-bottom:14px;margin-bottom:18px}
+    .brand{font:600 20px/1 Georgia,serif;letter-spacing:.18em}.brand small{display:block;font:500 9px/1.6 sans-serif;letter-spacing:.3em;color:#9a7a3c;margin-top:4px}
+    .lab{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#7d766a}
+    h1{font:600 19px/1.3 Georgia,serif;margin:0 0 12px}
+    table{border-collapse:collapse;margin-bottom:18px;font-size:13px}td{padding:3px 14px 3px 0;vertical-align:top}td:first-child{color:#7d766a;white-space:nowrap}
+    pre{white-space:pre-wrap;word-wrap:break-word;font:inherit;margin:0;padding:16px 18px;background:#faf8f3;border:1px solid #ece6d8;border-radius:8px}
+    .foot{margin-top:18px;font-size:11px;color:#9a9286}
+    @media print{.doc{padding:0}pre{background:none;border:0;padding:0}}
+  </style></head><body><div class="doc">
+    <div class="top"><div class="brand">LUMAR<small>WATCHES</small></div><div class="lab">Bon uit e-mail</div></div>
+    <h1>${esc(mail?.subject || name)}</h1>
+    <table>${mail?.from ? `<tr><td>Van</td><td>${esc(mail.from)}</td></tr>` : ''}${when ? `<tr><td>Datum</td><td>${esc(when)}</td></tr>` : ''}${mail?.amounts?.length ? `<tr><td>Bedrag</td><td>${esc(euro(mail.amounts[0]))}</td></tr>` : ''}</table>
+    <pre>${esc(body)}</pre>
+    <div class="foot">Bewaard door LUMAR Watches als bewijsstuk bij de administratie.</div>
+  </div></body></html>`;
+  const dlg = openDialog(`<div class="modal-body fv"><header><div><div class="eyebrow">Bon uit e-mail</div><h2>${esc(mail?.subject || name)}</h2></div><button type="button" class="x" data-close aria-label="Sluiten">×</button></header>
+    <iframe class="fv-pdf fv-doc" title="Bon"></iframe>
+    <footer class="row-actions"><button type="button" class="btn" data-fvprint>⤓ Opslaan als pdf / printen</button><button type="button" class="btn primary" data-close>Sluiten</button></footer></div>`, 'detail fv-dlg');
+  const fr = $('.fv-doc', dlg); fr.srcdoc = html;
+  dlg.addEventListener('click', e => { if (e.target.closest('[data-fvprint]')) fr.contentWindow?.print(); });
+}
+function viewFile({ url, name = 'Bestand', webUrl = '' }) {
+  // OneDrive-bestand: zelf ophalen zodat het in de app getoond wordt; lukt dat niet, dan in OneDrive openen
+  fetch(url).then(r => { if (!r.ok) throw new Error(r.status); return r.blob(); })
+    .then(b => viewBlob(b, name, name, { webUrl }))
+    .catch(() => { if (webUrl) window.open(webUrl, '_blank'); else toast('Bestand openen lukte niet', 'bad'); });
 }
 
 // Openstaande post verwerken (bedrag ligt vast, zodat bank en boekhouding altijd gelijk lopen)
@@ -2251,11 +2302,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 44;
+const APP_VERSION = 45;
 const APP_BUILD = '2026-12-01';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [45, '2026-12-01', 'Pdf-bonnen worden echt getoond in de app (geen download meer); bonnen uit e-mails als nette bon met "Opslaan als pdf".'],
   [44, '2026-12-01', 'Bonnen bekijken in de app, bankmutaties openen, mail filteren op afzender en in één keer negeren, mooiere keuzelijsten, OneDrive-mappen verbergen.'],
   [43, '2026-12-01', 'Instellingen opgesplitst in overzichtelijke subpagina\'s met extra uitleg.'],
   [42, '2026-12-01', 'Wishlist: plak een link, de app haalt merk, model, vraagprijs en foto\'s op.'],

@@ -59,6 +59,7 @@ function demoStore() {
       return path;
     },
     async fileUrl(path) { return files()[path] || null; },
+    async fileBlob(path) { const u = files()[path]; return u ? (await fetch(u)).blob() : null; },
     async uploadTo(bucket, blob, folder) { return this.upload(blob, folder); },
     publicUrl(bucket, path) { return files()[path] || ''; },
     async signedFrom(bucket, path) { return files()[path] || null; },
@@ -219,6 +220,13 @@ async function cloudStore(config, onRemoteChange) {
       return data.signedUrl;
     },
     async removeFrom(bucket, paths) { if (paths.length) check(await sb.storage.from(bucket).remove(paths)); },
+    // Bestand zelf ophalen (voor tonen in de app: geen download, geen beveiligingsblokkade van de browser)
+    async fileBlob(path) {
+      if (!path) return null;
+      const { data, error } = await sb.storage.from(BUCKET).download(path);
+      if (error) throw error;
+      return data;
+    },
     async fileUrl(path) {
       if (!path) return null;
       const c = urlCache.get(path); if (c && c.until > Date.now()) return c.url;
