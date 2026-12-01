@@ -1,4 +1,4 @@
-// LUMAR – AI-hulp: een bon of bestelbevestiging lezen en omzetten naar een inkoop. Alleen voor ingelogde leden.
+// LUMAR – AI-hulp: een bon of bestelbevestiging lezen en omzetten naar een inkoop; teksten vertalen. Alleen voor ingelogde leden.
 import { admin, cors, json, requireMember, HttpError, BUCKET } from '../_shared/common.ts';
 
 // Gratis: Google Gemini (GEMINI_API_KEY). Optioneel betaald: Anthropic (ANTHROPIC_API_KEY).
@@ -46,8 +46,15 @@ Deno.serve(async req => {
   try {
     await requireMember(req);
     const body = await req.json().catch(() => ({}));
-    if (body.action !== 'scan-receipt') throw new HttpError(400, 'Onbekende actie');
+    if (!['scan-receipt', 'translate'].includes(body.action)) throw new HttpError(400, 'Onbekende actie');
     if (!Deno.env.get('GEMINI_API_KEY') && !Deno.env.get('ANTHROPIC_API_KEY')) throw new HttpError(400, 'De AI is nog niet ingesteld: zet GEMINI_API_KEY in de Supabase-secrets.');
+    if (body.action === 'translate') {
+      const text = String(body.text || '').slice(0, 4000).trim();
+      if (!text) return json({ text: '' });
+      const prompt = `Translate this Dutch description of a pre-owned watch into natural British English for a watch shop website. Keep it short, keep model names and numbers unchanged, do not add anything. Reply with the translation only.\n\n${text}`;
+      const out = Deno.env.get('GEMINI_API_KEY') ? await geminiText(prompt) : await claudeText(prompt);
+      return json({ text: out.trim() });
+    }
     const db = admin();
     let path = body.path as string | undefined, mime = body.mime as string | undefined, extraText = '';
     if (body.mail_id) {
@@ -125,4 +132,24 @@ async function claude(bytes: Uint8Array, mime: string, isText: boolean, prompt: 
   const tool = (out.content || []).find((c: any) => c.type === 'tool_use');
   if (!tool) throw new HttpError(400, 'De AI kon de bon niet lezen');
   return tool.input;
+}
+
+// Korte tekst (vertaling) zonder vast schema
+async function geminiText(prompt: string) {
+  let last = '';
+  for (const model of GEMINI_MODELS) {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'x-goog-api-key': Deno.env.get('GEMINI_API_KEY')!, 'content-type': 'application/json' }, body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2 } }) });
+    const out = await res.json();
+    if (res.status === 404) { last = out?.error?.message || 'model niet gevonden'; continue; }
+    if (res.status === 429) throw new HttpError(429, 'De gratis AI-limiet is even bereikt. Probeer het over een minuut opnieuw.');
+    if (!res.ok) throw new HttpError(400, 'AI: ' + (out?.error?.message || res.statusText));
+    return out?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || '').join('') || '';
+  }
+  throw new HttpError(400, 'AI: ' + last);
+}
+async function claudeText(prompt: string) {
+  const res = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': Deno.env.get('ANTHROPIC_API_KEY')!, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, body: JSON.stringify({ model: Deno.env.get('CLAUDE_MODEL') || 'claude-haiku-5-5', max_tokens: 800, messages: [{ role: 'user', content: prompt }] }) });
+  const out = await res.json();
+  if (!res.ok) throw new HttpError(400, 'AI: ' + (out?.error?.message || res.statusText));
+  return (out.content || []).map((c: any) => c.text || '').join('');
 }

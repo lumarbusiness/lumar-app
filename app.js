@@ -1474,14 +1474,25 @@ function webForm(id) {
       { name: 'web_price', label: 'Prijs op de website (€)', type: 'money', value: w.web_price ?? w.estimated_value, hint: 'Inclusief verzending binnen Nederland.' },
       { name: 'web_size', label: 'Kastdiameter', value: w.web_size, placeholder: 'Bijv. 40 mm' },
       { name: 'web_movement', label: 'Uurwerk', value: w.web_movement, placeholder: 'Bijv. Automatisch, Powermatic 80' },
-      { name: 'vinted_url', label: 'Link naar Vinted-advertentie', type: 'url', value: w.vinted_url, placeholder: 'https://www.vinted.nl/items/…' },
-      { name: 'chrono_url', label: 'Link naar Chrono24-advertentie', type: 'url', value: w.chrono_url, placeholder: 'https://www.chrono24.nl/…' },
+      ...(w.status === 'incoming'
+        ? [{ name: 'vinted_off', type: 'html', html: '<label class="field"><span>Link naar Vinted-advertentie</span><input disabled placeholder="Kan pas zodra het horloge binnen is"></label>' },
+           { name: 'chrono_off', type: 'html', html: '<label class="field"><span>Link naar Chrono24-advertentie</span><input disabled placeholder="Kan pas zodra het horloge binnen is"></label>' }]
+        : [{ name: 'vinted_url', label: 'Link naar Vinted-advertentie', type: 'url', value: w.vinted_url, placeholder: 'https://www.vinted.nl/items/…' },
+           { name: 'chrono_url', label: 'Link naar Chrono24-advertentie', type: 'url', value: w.chrono_url, placeholder: 'https://www.chrono24.nl/…' }]),
       { name: 'web_note', label: 'Staat in onze woorden (NL)', type: 'textarea', wide: true, value: w.web_note },
-      { name: 'web_note_en', label: 'Staat in onze woorden (EN)', type: 'textarea', wide: true, value: w.web_note_en, placeholder: 'Leeg = de Nederlandse tekst wordt getoond' },
+      { name: 'web_note_en', label: 'Staat in onze woorden (EN)', type: 'textarea', wide: true, value: w.web_note_en, placeholder: 'Wordt automatisch vertaald uit de Nederlandse tekst', hint: 'Wordt automatisch vertaald zodra je de Nederlandse tekst wijzigt. Pas je hier zelf iets aan, dan blijft jouw tekst staan.' },
       { name: 'photos', label: photos.length ? `Nieuwe foto's (vervangt de ${photos.length} huidige)` : "Foto's voor de website (max. 8)", type: 'file', accept: 'image/*', multiple: true, wide: true, hint: 'Volgorde: voorkant eerst. Ze worden automatisch verkleind.' },
     ],
     onSubmit: async d => {
-      const patch = { web_published: d.web_published, web_reserved: d.web_reserved, web_price: d.web_price === '' ? null : n(d.web_price), web_size: d.web_size, web_movement: d.web_movement, vinted_url: d.vinted_url, chrono_url: d.chrono_url, web_note: d.web_note, web_note_en: d.web_note_en };
+      const patch = { web_published: d.web_published, web_reserved: d.web_reserved, web_price: d.web_price === '' ? null : n(d.web_price), web_size: d.web_size, web_movement: d.web_movement, vinted_url: w.status === 'incoming' ? w.vinted_url : d.vinted_url, chrono_url: w.status === 'incoming' ? w.chrono_url : d.chrono_url, web_note: d.web_note, web_note_en: d.web_note_en };
+      // Engelse tekst automatisch vertalen: als de Nederlandse tekst is gewijzigd (en de Engelse niet met de hand), of als de Engelse leeg is
+      const nl = (d.web_note || '').trim(), enOld = (w.web_note_en || '').trim(), enNew = (d.web_note_en || '').trim();
+      const nlChanged = nl !== (w.web_note || '').trim(), enEdited = enNew !== enOld;
+      if (nl && !enEdited && (nlChanged || !enNew)) {
+        try { toast('Engelse tekst vertalen…'); const r = await store.invoke('lumar-ai', { action: 'translate', text: nl }); if (r?.text) patch.web_note_en = r.text; }
+        catch (err) { toast(`Vertalen lukte niet (${err.message}). De Nederlandse tekst wordt dan ook in het Engels getoond.`, 'bad'); if (nlChanged && !enEdited) patch.web_note_en = ''; }
+      }
+      if (!nl && !enEdited) patch.web_note_en = '';
       if (!w.web_slug) patch.web_slug = `${slugify(`${w.brand} ${w.model}`)}-${String(id).slice(0, 6)}`;
       const files = (d.photos || []).slice(0, 8);
       if (files.length) {
@@ -2073,7 +2084,7 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 39;
+const APP_VERSION = 40;
 const APP_BUILD = '2026-12-01';
 let latestVersion = null, versionChecked = false;
 async function checkVersion() {
