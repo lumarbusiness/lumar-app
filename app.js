@@ -1196,6 +1196,7 @@ function go(target = 'home') {
   route = { mod, page: pg };
   if (location.hash.slice(1) !== routeHash()) location.hash = routeHash();
   if (changed) $('#main').scrollTop = 0;
+  else $('#main').scrollTo({ top: 0, behavior: 'smooth' });
   render();
 }
 
@@ -1676,6 +1677,12 @@ function launcher() {
   const h = new Date().getHours(), greet = h < 6 ? 'Goedenacht' : h < 12 ? 'Goedemorgen' : h < 18 ? 'Goedemiddag' : 'Goedenavond';
   return `<div class="launch">
     <div class="launch-hello"><h1>${greet}, ${esc(me)}</h1><p class="muted">${longDate()}</p></div>
+    <div class="kpis">
+      <a data-go="voorraad"><span>Voorraad</span><b>${all.stockCount}</b><small>${euro(all.stock)} ingekocht</small></a>
+      <a data-go="financien"><span>Resultaat ${y.label}</span><b class="${c.result < 0 ? 'bad' : ''}">${euro(c.result)}</b><small>${c.soldCount} verkocht</small></a>
+      <a data-go="financien/bank"><span>Bank</span><b>${euro(bankBalance(st))}</b><small>${pendingPayments(st).length} openstaand</small></a>
+      <a data-go="taken"><span>Taken</span><b>${mine.length}</b><small>${late ? `<span class="bad">${late} te laat</span>` : 'voor jou'}</small></a>
+    </div>
     ${itemsBanner()}
     <div class="tiles">${Object.entries(MODULES).map(([k, m]) => `<a class="tile" data-go="${k}" style="--c:${m.color}">
       <span class="tile-ico">${icon(k)}</span>${badge[k] ? `<span class="tile-badge ${k === 'taken' || badge[k] === '!' ? 'bad' : ''}">${badge[k]}</span>` : ''}
@@ -2594,8 +2601,47 @@ document.addEventListener('change', async e => {
 function showAuth(msg = '') {
   $('#app').hidden = true; $('#auth').hidden = false; $('#authStatus').textContent = msg;
 }
+// ───────────── iPhone (beginscherm-app): scherm herstellen na het toetsenbord ─────────────
+// iOS laat een app op het beginscherm soms kleiner worden nadat het toetsenbord open is geweest
+// (lege strook onderin). Kort verbergen en weer tonen laat iOS het scherm opnieuw meten.
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+let maxVH = window.innerHeight;
+addEventListener('resize', () => { maxVH = Math.max(maxVH, window.innerHeight); });
+function healViewport() {
+  if (!standalone || maxVH - window.innerHeight <= 4) return;
+  for (const el of [$('#app'), $('#auth')]) {
+    if (!el || el.hidden) continue;
+    const main = $('#main'), y = main?.scrollTop || 0;
+    el.style.display = 'none'; void el.offsetHeight; el.style.display = '';
+    if (main) main.scrollTop = y;
+  }
+}
+document.addEventListener('focusout', e => { if (e.target.matches?.('input, textarea, select')) setTimeout(healViewport, 160); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(healViewport, 200); });
+document.addEventListener('close', () => setTimeout(healViewport, 160), true);
+
+// Vegen naar links/rechts wisselt tussen de subpagina's van een app (telefoon)
+(() => {
+  let sx = 0, sy = 0, ok = false;
+  document.addEventListener('touchstart', e => {
+    const t = e.touches[0]; sx = t.clientX; sy = t.clientY;
+    ok = innerWidth <= 860 && e.touches.length === 1 && !!e.target.closest('#main') && !e.target.closest('input, textarea, select, .tabs, .mtabs, .tt-grid, .ig-grid, [data-noswipe]') && sx > 24 && sx < innerWidth - 24;
+  }, { passive: true });
+  document.addEventListener('touchend', e => {
+    if (!ok || route.mod === 'home' || document.querySelector('dialog[open]')) return;
+    const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
+    if (Math.abs(dx) < 80 || Math.abs(dy) > Math.abs(dx) * 0.5) return;
+    const list = pagesOf(route.mod).map(([k]) => k), i = list.indexOf(route.page), j = i + (dx < 0 ? 1 : -1);
+    if (j < 0 || j >= list.length) return;
+    $('#main').classList.add(dx < 0 ? 'swipe-l' : 'swipe-r');
+    go(`${route.mod}/${list[j]}`);
+    setTimeout(() => $('#main').classList.remove('swipe-l', 'swipe-r'), 260);
+  }, { passive: true });
+})();
+
 function showApp() {
   $('#auth').hidden = true; $('#app').hidden = false;
+  document.activeElement?.blur?.(); setTimeout(healViewport, 250);
   store.onUploaded = () => scheduleOneDriveSync();
   const qs = new URLSearchParams(location.search);
   if (qs.get('connected')) { toast(({ onedrive: 'OneDrive', instagram: 'Instagram', tiktok: 'TikTok', knab: 'Knab' }[qs.get('connected')] || 'Koppeling') + ' is gekoppeld'); if (qs.get('connected') === 'knab') { bankAutoDone = true; setTimeout(() => loadIntegrations().then(() => bankSync(true)), 800); } history.replaceState(null, '', location.pathname + location.hash); }
