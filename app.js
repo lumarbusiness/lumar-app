@@ -2606,13 +2606,18 @@ function showAuth(msg = '') {
 // (lege strook onderin). Kort verbergen en weer tonen laat iOS het scherm opnieuw meten.
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 let maxVH = window.innerHeight;
-addEventListener('resize', () => { maxVH = Math.max(maxVH, window.innerHeight); });
+// Echte schermhoogte als variabele: iOS rekent 100vh/100dvh in beginscherm-apps soms verkeerd uit
+const setAppH = () => document.documentElement.style.setProperty('--app-h', `${window.innerHeight}px`);
+setAppH();
+addEventListener('resize', () => { maxVH = Math.max(maxVH, window.innerHeight); setAppH(); });
+addEventListener('orientationchange', () => setTimeout(setAppH, 300));
 function healViewport() {
   if (!standalone || maxVH - window.innerHeight <= 4) return;
   for (const el of [$('#app'), $('#auth')]) {
     if (!el || el.hidden) continue;
     const main = $('#main'), y = main?.scrollTop || 0;
     el.style.display = 'none'; void el.offsetHeight; el.style.display = '';
+    setAppH();
     if (main) main.scrollTop = y;
   }
 }

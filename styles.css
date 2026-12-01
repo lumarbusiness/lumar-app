@@ -609,7 +609,9 @@ a.chip { text-decoration: none; }
   html { background: var(--ink); }
   body { background: var(--ink); -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
   .auth { background: var(--paper); min-height: 100dvh; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
-  .shell, .shell.home { height: 100dvh; background: var(--ink); overflow: hidden; }
+  html, body { height: 100%; overflow: hidden; }
+  .shell, .shell.home { height: var(--app-h, 100dvh); background: var(--ink); overflow: hidden; }
+  .auth { height: var(--app-h, 100dvh); min-height: 0; overflow-y: auto; }
   .main { background: var(--paper); padding: 14px 16px 28px; overscroll-behavior: contain; }
   .main.swipe-l { animation: swl .24s ease-out; } .main.swipe-r { animation: swr .24s ease-out; }
   @keyframes swl { from { opacity: .4; transform: translateX(18px); } to { opacity: 1; transform: none; } }
@@ -690,6 +692,4 @@ a.chip { text-decoration: none; }
   textarea { min-height: 88px; }
   input[type=checkbox], input[type=radio] { min-height: 0; width: 20px; height: 20px; }
 }
-@media (max-width: 860px) and (display-mode: standalone) {
-  .mtop { padding-top: max(env(safe-area-inset-top), 20px); }
-}
+
