@@ -747,3 +747,4 @@ a.chip { text-decoration: none; }
 .b-photo { position: relative; }
 .b-od { position: absolute; right: -6px; bottom: -6px; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line-2); background: var(--card); font-size: 11px; line-height: 1; padding: 0; cursor: pointer; }
 @media (max-width: 860px) { .file-pick { flex-wrap: wrap; } .file-pick .od-pick { width: 100%; justify-content: center; } .odp-list { max-height: none; } }
+.chip.soon { background: #f6efe0; color: #6b5420; border-color: #dcc9a0; }

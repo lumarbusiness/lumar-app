@@ -1467,7 +1467,7 @@ function webForm(id) {
   const photos = w.web_photos || [];
   openForm({
     eyebrow: 'Website', title: wname(w),
-    intro: `Wat je hier invult komt op de website. Inkoopprijs, verkoper en marge blijven altijd privé.${photos.length ? ` Er staan nu ${photos.length} foto's online.` : ''}`,
+    intro: `Wat je hier invult komt op de website. Inkoopprijs, verkoper en marge blijven altijd privé.${photos.length ? ` Er staan nu ${photos.length} foto's online.` : ''}${w.status === 'incoming' ? `<br><b>Dit horloge is nog onderweg.</b> Zet je hem online, dan staat hij op de website met het label <b>Binnenkort</b>: bezoekers kunnen interesse tonen, maar nog niet bieden. Zodra je hem op "Op voorraad" zet, wordt hij automatisch gewoon beschikbaar.` : ''}`,
     fields: [
       { name: 'web_published', label: 'Tonen op de website', type: 'checkbox', value: w.web_published, wide: true },
       { name: 'web_reserved', label: 'Gereserveerd (staat online, maar niet te koop)', type: 'checkbox', value: w.web_reserved, wide: true },
@@ -1796,7 +1796,7 @@ Object.assign(pages, {
     return head('Webshop', 'Kies welke horloges op de website staan, met prijs, foto\'s en links naar Vinted en Chrono24.', `<a class="btn" href="${SITE_URL}" target="_blank" rel="noopener">Website openen ↗</a>`) + webBanner() + `
       <div class="toolbar">${tabsHtml('webFilter', [['active', 'Voorraad', cnt('active')], ['online', 'Online', cnt('online')], ['sold', 'Verkocht', cnt('sold')]])}</div>
       ${list.length ? `<div class="card flush"><table class="table"><thead><tr><th>Horloge</th><th>Status</th><th class="r">Webprijs</th><th class="r">Foto's</th><th>Links</th><th>Website</th></tr></thead><tbody>
-        ${list.map(w => `<tr data-action="web-edit" data-id="${w.id}"><td><b>${esc(wname(w))}</b>${w.reference ? `<small class="muted"> · ${esc(w.reference)}</small>` : ''}</td><td>${statusChip(w.status)}${w.web_reserved ? ' <span class="chip">Gereserveerd</span>' : ''}</td>
+        ${list.map(w => `<tr data-action="web-edit" data-id="${w.id}"><td><b>${esc(wname(w))}</b>${w.reference ? `<small class="muted"> · ${esc(w.reference)}</small>` : ''}</td><td>${statusChip(w.status)}${w.web_reserved ? ' <span class="chip">Gereserveerd</span>' : w.status === 'incoming' && w.web_published ? ' <span class="chip soon">Binnenkort</span>' : ''}</td>
           <td class="r">${w.web_price != null ? euro(w.web_price) : w.estimated_value ? `<span class="muted">${euro(w.estimated_value)}</span>` : '—'}</td><td class="r">${(w.web_photos || []).length || '<span class="muted">0</span>'}</td>
           <td>${w.vinted_url ? '<span class="chip">Vinted</span>' : ''}${w.chrono_url ? ' <span class="chip">Chrono24</span>' : ''}</td>
           <td><button class="btn small ${w.web_published ? 'primary' : ''}" data-action="web-toggle" data-id="${w.id}">${w.web_published ? '● Online' : 'Offline'}</button></td></tr>`).join('')}
@@ -2073,7 +2073,7 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 38;
+const APP_VERSION = 39;
 const APP_BUILD = '2026-12-01';
 let latestVersion = null, versionChecked = false;
 async function checkVersion() {
