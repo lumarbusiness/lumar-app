@@ -297,7 +297,26 @@ function purchaseForm(opts = {}) {
 // ───────────── Knab (via Enable Banking): de echte bij- en afschrijvingen ─────────────
 const BANK_STATE_ID = '00000000-0000-4000-8000-00000000b41a';
 const bankState = () => (S().items || []).find(i => i.id === BANK_STATE_ID)?.data || {};
-const bankTxs = () => (S().items || []).filter(i => i.module === 'banktx').map(i => ({ ...i.data, id: i.id })).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+// Vaste sleutel: rekening + Knab-code (verandert niet bij opnieuw koppelen)
+const txKey = t => t.key || `${t.iban || t.account || ''}|${t.ref || `${t.date}|${Number(t.amount).toFixed(2)}|${t.description || ''}|${t.counterparty || ''}`}`;
+// Bestaat het ding waaraan een transactie gekoppeld is nog? (anders weer 'te verwerken')
+function txLinkValid(m) {
+  if (!m) return false;
+  if (m === 'ignored') return true;
+  const [table, id] = m.split(':');
+  return !!S()[table]?.some(x => x.id === id);
+}
+const txRank = t => txLinkValid(t.matched) ? (t.matched === 'ignored' ? 1 : 2) : 0;
+// Alle Knab-transacties, zonder dubbelingen van eerdere koppelingen; 'matched' alleen als de koppeling nog bestaat
+const bankTxs = () => {
+  const best = new Map();
+  for (const i of S().items || []) {
+    if (i.module !== 'banktx') continue;
+    const t = { ...i.data, id: i.id }, k = txKey(t), cur = best.get(k);
+    if (!cur || txRank(t) > txRank(cur) || (txRank(t) === txRank(cur) && String(i.created_at || '') > String(cur._c || ''))) best.set(k, Object.assign(t, { _c: i.created_at }));
+  }
+  return [...best.values()].map(t => ({ ...t, matched: txLinkValid(t.matched) ? t.matched : null })).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+};
 const fdt = d => d ? new Date(d).toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
 const setTx = (id, matched) => saveItem('banktx', id, { matched });
 function txSuggestions(t) {
@@ -352,23 +371,60 @@ function txBookForm(id) {
   const used = new Set(bankTxs().map(x => x.matched).filter(m => m?.startsWith('bank_entries:')).map(m => m.split(':')[1]));
   const existing = S().bank_entries.filter(e => !used.has(e.id) && Math.sign(n(e.amount)) === Math.sign(t.amount)).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 60);
   const opts = t.amount < 0
-    ? [['expense', 'Uitgave (kosten, verzending, abonnement…)'], ['owner_withdrawal', 'Opname door vennoot'], ['vat_payment', 'Btw-afdracht'], ['existing', 'Staat al in de app → koppelen aan bestaande mutatie']]
+    ? [['purchase', 'Inkoop van een horloge of bestelling'], ['expense', 'Uitgave (kosten, verzending, abonnement…)'], ['owner_withdrawal', 'Opname door vennoot'], ['vat_payment', 'Btw-afdracht'], ['existing', 'Staat al in de app → koppelen aan bestaande mutatie']]
     : [['owner_deposit', 'Storting door vennoot'], ['income', 'Overige opbrengst (rente, cashback)'], ['existing', 'Staat al in de app → koppelen aan bestaande mutatie']];
-  openForm({
+  const linkedRefs = new Set(bankTxs().map(x => x.matched).filter(Boolean).map(m => { const [tb, i] = m.split(':'); if (tb === 'bank_entries') return S().bank_entries.find(e => e.id === i)?.reference_id; return tb === 'watches' ? `purchase:${i}` : tb === 'purchase_batches' ? `batch:${i}` : null; }).filter(Boolean));
+  const purchases = t.amount < 0 ? [
+    ...S().watches.filter(w => !w.batch_id).map(w => ({ ref: `purchase:${w.id}`, date: w.purchase_date || '', label: `Inkoop ${wname(w)}`, amount: round2(n(w.total_cost) || n(w.purchase_price) + n(w.extra_costs)) })),
+    ...S().purchase_batches.map(b => ({ ref: `batch:${b.id}`, date: b.purchase_date || '', label: `${b.platform || 'Bundel'}-bestelling${b.reference ? ' ' + b.reference : ''}`, amount: round2(n(b.total_cost)) })),
+  ].filter(p => !linkedRefs.has(p.ref)).sort((a, b) => (Math.abs(a.amount - amt) < 0.01 ? -1 : 0) - (Math.abs(b.amount - amt) < 0.01 ? -1 : 0) || String(b.date).localeCompare(String(a.date))) : [];
+  const f = openForm({
     eyebrow: 'Knab-transactie', title: `${t.amount >= 0 ? '+' : '−'}${euro(amt)} · ${t.counterparty || ''}`, submit: 'Verder',
     intro: `${fdate(t.date)}${t.description ? ` · ${esc(t.description)}` : ''}<br>Inkopen en verkopen verwerk je via de groene knop of bij <b>Openstaand</b>; staat de inkoop of verkoop nog niet in de app, voeg hem dan eerst toe.`,
     fields: [
       { name: 'kind', label: 'Wat is dit?', type: 'select', options: opts, wide: true },
       { name: 'entry', label: 'Bestaande mutatie', type: 'select', wide: true, show: d => d.kind === 'existing', options: [['', '—'], ...existing.map(e => [e.id, `${fdate(e.date)} · ${e.description} · ${euro(e.amount)}`])] },
+      ...(purchases.length
+        ? [{ name: 'purchase', label: 'Welke inkoop?', type: 'select', wide: true, show: d => d.kind === 'purchase', options: [['', 'Kies een inkoop…'], ...purchases.map(p => [p.ref, `${fdate(p.date)} · ${p.label} · ${euro(p.amount)}${Math.abs(p.amount - amt) < 0.01 ? ' ✓' : ''}`])] }]
+        : [{ name: 'nopurchase', type: 'html', wide: true, show: d => d.kind === 'purchase', html: `<div class="banner">Er staat nog geen inkoop in de app waaraan je deze betaling kunt koppelen. Voeg de inkoop eerst toe, dan wordt deze transactie er meteen aan gekoppeld.<div class="row-actions" style="margin-top:10px"><button type="button" class="btn primary small" data-txnew>＋ Inkoop toevoegen</button><button type="button" class="btn small" data-txgo>Naar Inkopen</button></div></div>` }]),
     ],
     onSubmit: async d => {
       if (d.kind === 'existing') { if (!d.entry) { toast('Kies een mutatie', 'bad'); return false; } await setTx(id, `bank_entries:${d.entry}`); toast('Gekoppeld'); return; }
+      if (d.kind === 'purchase') {
+        if (!purchases.length) { toast('Voeg eerst de inkoop toe', 'bad'); return false; }
+        if (!d.purchase) { toast('Kies een inkoop', 'bad'); return false; }
+        const p = purchases.find(x => x.ref === d.purchase);
+        setTimeout(() => linkTxToPurchase(t, p.ref), 60);
+        return;
+      }
       setTimeout(() => {
         if (d.kind === 'expense') expenseForm({ description: desc, amount: amt, date: t.date, payment: 'paid', after: e => e?.id && setTx(id, `expenses:${e.id}`) });
         else bankEntryForm({ type: d.kind, amount: amt, date: t.date, description: desc, after: en => en?.id && setTx(id, `bank_entries:${en.id}`) });
       }, 60);
     },
   });
+  f.form.addEventListener('click', e => {
+    if (e.target.closest('[data-txgo]')) { e.preventDefault(); f.dlg.close(); go('voorraad/purchases'); }
+    if (e.target.closest('[data-txnew]')) {
+      e.preventDefault(); f.dlg.close();
+      setTimeout(() => purchaseForm({ prefill: { purchase_price: amt }, values: { mode: 'single', purchase_date: t.date, payment: 'paid', seller: t.counterparty || '' },
+        after: async r => { if (r?.id) await linkTxToPurchase(t, `${r.table === 'purchase_batches' ? 'batch' : 'purchase'}:${r.id}`, true); } }), 60);
+    }
+  });
+}
+// Knab-transactie koppelen aan een inkoop: openstaande betaling verwerken, of de bestaande bankmutatie van die inkoop gebruiken
+async function linkTxToPurchase(t, ref, quiet = false) {
+  const entry = S().bank_entries.find(e => e.reference_id === ref);
+  if (entry) { await setTx(t.id, `bank_entries:${entry.id}`); if (!quiet) toast('Gekoppeld aan de inkoop'); render(); return; }
+  const pend = pendingPayments(S()).find(p => p.id === ref);
+  if (pend) {
+    const before = new Set(S().bank_entries.map(e => e.id));
+    settleForm(ref, { date: t.date, after: async () => { const e = S().bank_entries.find(x => !before.has(x.id)); if (e) await setTx(t.id, `bank_entries:${e.id}`); } });
+    return;
+  }
+  const [kind, rid] = ref.split(':');
+  await setTx(t.id, `${kind === 'batch' ? 'purchase_batches' : 'watches'}:${rid}`);
+  if (!quiet) toast('Gekoppeld aan de inkoop'); render();
 }
 
 // ───────────── Bon scannen: AI leest de bon en vult de inkoop in ─────────────
@@ -2017,7 +2073,7 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 37;
+const APP_VERSION = 38;
 const APP_BUILD = '2026-12-01';
 let latestVersion = null, versionChecked = false;
 async function checkVersion() {

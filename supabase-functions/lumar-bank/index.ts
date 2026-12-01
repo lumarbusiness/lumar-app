@@ -62,6 +62,9 @@ async function sync(db: any, full: boolean) {
       let txs: any[] = [];
       try { txs = await fetchAll(acc.uid, from); }
       catch (e) { if (st.last_sync && !full) throw e; txs = await fetchAll(acc.uid, new Date(Date.now() - 89 * DAY)); }
+      // bestaande transacties (ook van eerdere koppelingen) herkennen aan rekening + vaste Knab-code
+      const { data: have } = await db.from('items').select('data').eq('module', 'banktx');
+      const known = new Set((have || []).map((r: any) => txKey(r.data || {})));
       const rows: any[] = [], occ: Record<string, number> = {};
       for (const t of txs) {
         if (t.status && t.status !== 'BOOK') continue;
@@ -71,9 +74,12 @@ async function sync(db: any, full: boolean) {
         const other = t.credit_debit_indicator === 'DBIT' ? t.creditor : t.debtor;
         const otherAcc = t.credit_debit_indicator === 'DBIT' ? t.creditor_account : t.debtor_account;
         const ref = t.entry_reference || t.transaction_id || '';
-        let key = `${acc.uid}|${ref || `${date}|${amt}|${desc}|${other?.name || ''}`}`;
+        const data = { iban: acc.iban, date, amount: Math.round(amt * 100) / 100, description: desc, counterparty: other?.name || '', ref };
+        let key = txKey(data);
         occ[key] = (occ[key] || 0) + 1; if (!ref && occ[key] > 1) key += `|${occ[key]}`;
-        rows.push({ id: await uuidFrom(key), module: 'banktx', data: {
+        if (known.has(key)) continue;
+        known.add(key);
+        rows.push({ id: await uuidFrom(key), module: 'banktx', data: { key,
           account: acc.uid, iban: acc.iban, date, amount: Math.round(amt * 100) / 100, currency: t.transaction_amount?.currency || 'EUR',
           counterparty: other?.name || '', counterparty_iban: otherAcc?.iban || '', description: desc, ref, matched: null,
         } });
@@ -82,8 +88,8 @@ async function sync(db: any, full: boolean) {
       for (let i = 0; i < rows.length; i += 200) {
         const part = rows.slice(i, i + 200);
         const { data: existing } = await db.from('items').select('id').in('id', part.map(r => r.id));
-        const have = new Set((existing || []).map((r: any) => r.id));
-        const fresh = part.filter(r => !have.has(r.id));
+        const have2 = new Set((existing || []).map((r: any) => r.id));
+        const fresh = part.filter(r => !have2.has(r.id));
         if (fresh.length) { const { error } = await db.from('items').insert(fresh); if (error) throw error; added += fresh.length; }
       }
       const b = await eb(`/accounts/${acc.uid}/balances`).catch(() => null);
@@ -98,6 +104,11 @@ async function sync(db: any, full: boolean) {
     await setState(db, { error: expired ? 'De toestemming bij Knab is verlopen of ingetrokken. Koppel Knab opnieuw.' : msg, error_at: new Date().toISOString() });
     throw new HttpError(400, expired ? 'De toestemming bij Knab is verlopen. Koppel Knab opnieuw.' : msg);
   }
+}
+// Vaste sleutel van een transactie: verandert niet als Knab opnieuw gekoppeld wordt
+function txKey(d: any) {
+  if (d.key) return d.key;
+  return `${d.iban || d.account || ''}|${d.ref || `${d.date}|${Number(d.amount).toFixed(2)}|${d.description || ''}|${d.counterparty || ''}`}`;
 }
 const rank = (t: string) => ['CLBD', 'ITBD', 'XPCD', 'ITAV', 'CLAV', 'OPBD'].indexOf(t) + 1 || 99;
 
