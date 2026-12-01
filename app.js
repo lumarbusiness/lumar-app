@@ -2302,11 +2302,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 45;
+const APP_VERSION = 46;
 const APP_BUILD = '2026-12-01';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [46, '2026-12-01', 'Mail koppelen aan een inkoop die al een bon heeft vervangt die bon niet meer (tenzij je dat kiest).'],
   [45, '2026-12-01', 'Pdf-bonnen worden echt getoond in de app (geen download meer); bonnen uit e-mails als nette bon met "Opslaan als pdf".'],
   [44, '2026-12-01', 'Bonnen bekijken in de app, bankmutaties openen, mail filteren op afzender en in één keer negeren, mooiere keuzelijsten, OneDrive-mappen verbergen.'],
   [43, '2026-12-01', 'Instellingen opgesplitst in overzichtelijke subpagina\'s met extra uitleg.'],
@@ -2517,14 +2518,22 @@ function linkMailForm(id) {
     eyebrow: 'Mail koppelen', title: m.subject || '(geen onderwerp)',
     intro: `${esc(m.from || '')}${m.amounts?.length ? ` · bedragen in de mail: ${m.amounts.map(a => euro(a)).join(', ')}` : ''}`,
     fields: [
-      { name: 'file', label: 'Welk bestand is de bon?', type: 'select', wide: true, options: files.map((f, i) => [i, f.name]) },
+      { name: 'file', label: 'Welk bestand is de bon?', type: 'select', wide: true, options: files.map((f, i) => [i, f.mime === 'text/plain' ? `${f.name} (tekst van de mail)` : f.name]), value: String(Math.max(0, files.findIndex(f => f.mime !== 'text/plain'))) },
       { name: 'target', label: 'Koppelen aan', type: 'select', wide: true, options: [['', '— kies een inkoop of uitgave —'], ...open.map(r => [`${r.table}:${r.id}`, '⚠︎ ' + label(r)]), ...rest.map(r => [`${r.table}:${r.id}`, label(r) + ' (heeft al een bon)'])] },
+      { name: 'keep', label: 'Deze inkoop of uitgave heeft al een bon', type: 'select', wide: true, show: d => rest.some(r => `${r.table}:${r.id}` === d.target),
+        options: [['keep', 'Bestaande bon houden, mail er alleen aan koppelen'], ['replace', 'Bestaande bon vervangen door dit bestand uit de mail']] },
     ],
     submit: 'Koppelen',
     onSubmit: async d => {
       if (!d.target) { toast('Kies waar de bon bij hoort', 'bad'); return false; }
       const [table, rid] = d.target.split(':');
       const f = files[+d.file];
+      const hasBon = rest.some(r => `${r.table}:${r.id}` === d.target);
+      if (hasBon && d.keep !== 'replace') {
+        // bestaande bon (bijv. de pdf) blijft staan; de mail wordt alleen gekoppeld
+        await saveItem('mail', id, { status: 'linked', linked: d.target, linked_file: null });
+        toast('Mail gekoppeld, bestaande bon blijft staan'); return;
+      }
       await store.update(table, rid, { receipt_path: f.path });
       await saveItem('mail', id, { status: 'linked', linked: d.target, linked_file: f.path });
       toast('Bon gekoppeld'); scheduleOneDriveSync();
