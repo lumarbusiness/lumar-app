@@ -1199,9 +1199,48 @@ const pages = {
   },
 
   settings() {
+    const s = S().settings, st = S(), official = isOfficial(s);
+    const ints = ['onedrive', 'gmail', 'instagram', 'tiktok', 'knab'], on = ints.filter(k => integ?.[k]?.connected).length;
+    const onlineCount = (team || []).filter(m => m.user_id === store.user?.id || store.online?.has(m.user_id)).length;
+    const bs = bankState(), knabDays = bs.valid_until ? Math.ceil((new Date(bs.valid_until) - Date.now()) / 864e5) : null;
+    const cat = catalog(), models = Object.values(cat).reduce((a, m) => a + m.length, 0);
+    const warn = [];
+    if (gmailStale()) warn.push(['Gmail haalt geen nieuwe mails meer op', 'instellingen/set-integrations']);
+    if (integ?.knab?.connected && knabDays !== null && knabDays <= 14) warn.push([knabDays <= 0 ? 'De Knab-toestemming is verlopen: koppel Knab opnieuw' : `De Knab-toestemming verloopt over ${knabDays} ${knabDays === 1 ? 'dag' : 'dagen'}`, 'financien/bank']);
+    if (bs.error) warn.push(['De Knab-koppeling geeft een foutmelding', 'financien/bank']);
+    if (latestVersion && latestVersion > APP_VERSION) warn.push([`Er staat een nieuwe versie klaar (v${latestVersion})`, 'instellingen/settings']);
+    const tile = (go, ico, title, sub) => `<a class="set-tile" data-go="instellingen/${go}"><span class="set-ico">${ico}</span><div><b>${title}</b><small>${sub}</small></div><span class="chev">›</span></a>`;
+    return head('Instellingen', 'Alles over jullie account, team, bedrijf en koppelingen.') + `
+      <section class="card account-card"><span class="avatar big">${esc((store.user?.name || '?')[0].toUpperCase())}</span>
+        <div><h2>${esc(store.user?.name || '')}</h2><p class="muted">${esc(store.user?.email || '')}</p><p class="muted small">${store.mode === 'demo' ? 'Demomodus: gegevens staan alleen in deze browser' : 'Verbonden met de gedeelde LUMAR-database · wijzigingen zijn direct zichtbaar voor iedereen'}</p></div>
+        <div class="row-actions"><button class="btn" data-action="install" ${window.__installPrompt ? '' : 'hidden'} id="installBtn">⤓ App installeren</button><button class="btn" data-action="logout">Uitloggen</button></div></section>
+      ${warn.length ? `<section class="card"><div class="card-head"><h2>Aandacht nodig</h2></div><ul class="list">${warn.map(([t, g]) => `<li data-go="${g}" class="clickable"><span class="bad">●</span> ${esc(t)}<span class="chev">›</span></li>`).join('')}</ul></section>` : ''}
+      <div class="set-tiles">
+        ${tile('set-team', '👥', 'Team & apparaten', `${(team || []).length || '–'} leden · ${onlineCount} online · ${(devices || []).length}/4 apparaten`)}
+        ${tile('set-business', '🏢', 'Bedrijf & belasting', official ? 'Ingeschreven bij de KvK' : 'Nog geen officieel bedrijf · geen btw')}
+        ${tile('set-catalog', '⌚', 'Merken & modellen', `${Object.keys(cat).length} merken · ${models} modellen`)}
+        ${tile('set-integrations', '🔗', 'Koppelingen', `${on} van ${ints.length} gekoppeld${gmailStale() ? ' · Gmail ligt stil' : ''}`)}
+        ${tile('set-data', '🗂️', 'Gegevens & app', `${st.watches.length} horloges · versie v${APP_VERSION}`)}
+      </div>
+      ${settingsVersion()}`;
+  },
+  'set-team'() {
     const s = S().settings;
-    const official = isOfficial(s);
-    return head('Instellingen') + settingsVersion() + settingsTeam() + settingsDevices() + `
+    return head('Team & apparaten', 'Wie er in LUMAR zit, op welke apparaten, en hoe de winst verdeeld wordt.') + settingsTeam() + settingsDevices() + `
+      <section class="card"><div class="card-head"><h2>Winstverdeling</h2></div>
+        <div class="grid">${partners().map(p => `<label class="field"><span>${esc(p)} (%)</span><input type="number" min="0" max="100" step="1" data-share="${esc(p)}" value="${n(s.profit_shares?.[p] ?? 100 / partners().length)}"></label>`).join('')}</div>
+        <p class="muted small-note">Samen altijd 100%: verander je het ene percentage, dan past het andere zich vanzelf aan. Wordt automatisch opgeslagen.</p>
+      </section>
+      <section class="card info-card"><h2>Goed om te weten</h2><ul>
+        <li>Iedereen in het team ziet en bewerkt dezelfde gegevens, live.</li>
+        <li>De groene stip betekent dat iemand de app op dit moment open heeft.</li>
+        <li>Per persoon kunnen maximaal 2 apparaten inloggen. Nieuwe telefoon? Verwijder eerst het oude apparaat hierboven.</li>
+        <li>De winstverdeling wordt gebruikt bij Financiën → Vennoten en in de rapportages.</li>
+      </ul></section>`;
+  },
+  'set-business'() {
+    const s = S().settings, official = isOfficial(s);
+    return head('Bedrijf & belasting', 'Bedrijfsvorm, btw en belastinginstellingen.') + `
       <section class="card"><div class="card-head"><h2>Bedrijfsvorm</h2><span class="chip ${official ? 'ps-posted' : ''}">${official ? 'Ingeschreven bij de KvK' : 'Nog geen officieel bedrijf'}</span></div>
         <div class="choice">
           <label class="check"><input type="radio" name="bstatus" data-setting="business_status" value="informal" ${official ? '' : 'checked'}> <span><b>Nog geen officieel bedrijf</b><br><span class="muted">Geen btw en geen ondernemersaftrek: de app rekent niets met btw of inkomstenbelasting, en de pagina's Btw-aangifte en Belastingen zijn verborgen. Inkoop, verkoop, winst en de winstverdeling werken gewoon.</span></span></label>
@@ -1212,14 +1251,45 @@ const pages = {
         <label class="check"><input type="checkbox" data-setting="vat_enabled" ${s.vat_enabled ? 'checked' : ''}> Btw berekenen volgens de margeregeling</label>
         <p class="muted">Per verkocht horloge: (verkoopprijs − inkoopprijs) × ${s.vat_rate}/${100 + n(s.vat_rate)}. Zet dit uit als jullie onder de kleineondernemersregeling (KOR) vallen. Laat dit altijd controleren door een boekhouder.</p>
       </section>` : ''}
-      ${settingsCatalog()}
-      <section class="card"><div class="card-head"><h2>Winstverdeling</h2></div>
-        <div class="grid">${partners().map(p => `<label class="field"><span>${esc(p)} (%)</span><input type="number" min="0" max="100" step="1" data-share="${esc(p)}" value="${n(s.profit_shares?.[p] ?? 100 / partners().length)}"></label>`).join('')}</div>
-        <p class="muted small-note">Samen altijd 100%: verander je het ene percentage, dan past het andere zich vanzelf aan. Wordt automatisch opgeslagen.</p>
-      </section>
       ${official ? settingsTax() : ''}
-      ${settingsIntegrations()}
-      <section class="card"><div class="card-head"><h2>App</h2></div>
+      <section class="card info-card"><h2>${official ? 'Wat de app nu voor jullie doet' : 'Als jullie je inschrijven bij de KvK'}</h2><ul>
+        ${official ? `<li>Btw volgens de margeregeling per verkocht horloge (als die aanstaat).</li><li>Btw-aangifte per kwartaal onder Financiën → Btw.</li><li>Een schatting van de inkomstenbelasting en ondernemersaftrek onder Financiën → Belastingen.</li>`
+          : `<li>Zet hierboven de bedrijfsvorm op "Ingeschreven bij de KvK".</li><li>Dan verschijnen Btw en Belastingen onder Financiën.</li><li>De margeregeling betekent dat je alleen btw betaalt over je winst per horloge, niet over de hele verkoopprijs.</li><li>Laat dit altijd even controleren door een boekhouder.</li>`}
+      </ul></section>`;
+  },
+  'set-catalog'() {
+    const st = S(), counts = {};
+    for (const w of st.watches) { const k = `${w.brand}|${w.model}`; counts[k] = (counts[k] || 0) + 1; }
+    const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    return head('Merken & modellen', 'De keuzelijst bij het toevoegen van een inkoop.') + settingsCatalog() + `
+      <section class="card"><div class="card-head"><h2>Meest ingekocht</h2></div>
+        ${top.length ? `<ul class="list">${top.map(([k, c]) => `<li><span>${esc(k.replace('|', ' '))}</span><b>${c}×</b></li>`).join('')}</ul>` : '<p class="muted">Nog geen inkopen.</p>'}
+      </section>`;
+  },
+  'set-integrations'() {
+    return head('Koppelingen', 'Verbindingen met OneDrive, Gmail, Knab, Instagram en TikTok.') + settingsIntegrations() + `
+      <section class="card info-card"><h2>Hoe de koppelingen werken</h2><ul>
+        <li><b>OneDrive</b>: bonnen en documenten worden automatisch in de map LUMAR bewaard. Je kunt ook bestanden uit OneDrive kiezen bij een inkoop.</li>
+        <li><b>Gmail</b>: een klein script in Google haalt elke paar minuten nieuwe mails op en zet ze bij Documenten → Mail.</li>
+        <li><b>Knab</b>: de app kan alleen meelezen (via Enable Banking), nooit geld overmaken. Elke ±180 dagen opnieuw goedkeuren.</li>
+        <li><b>Instagram & TikTok</b>: posts plaatsen en statistieken bekijken onder Marketing.</li>
+        <li><b>AI (bon scannen, vertalen, links uitlezen)</b>: gebruikt de gratis versie van Google Gemini. Is die even overvol, probeer het dan over een minuutje opnieuw.</li>
+        <li>Wachtwoorden en sleutels staan veilig in Supabase en zijn nooit zichtbaar in de app.</li>
+      </ul></section>`;
+  },
+  'set-data'() {
+    const st = S(), it = m => (st.items || []).filter(i => i.module === m).length;
+    const rows = [['Horloges', st.watches.length], ['Bestellingen (bundels)', st.purchase_batches.length], ['Verkocht', st.watches.filter(w => w.status === 'sold').length], ['Uitgaven', st.expenses.length], ['Bankmutaties in de app', st.bank_entries.length], ['Knab-transacties', bankTxs().length], ['Mails', it('mail')], ['Documenten', it('doc')], ['Ideeën', it('idea')], ['Wishlist', it('wish')], ['Taken', it('task')], ['Posts', it('post')]];
+    return head('Gegevens & app', 'Wat er in LUMAR staat, exporteren, en wat er nieuw is.') + `
+      <section class="card"><div class="card-head"><h2>Jullie gegevens</h2><button class="btn small" data-action="export">↓ Exporteren (CSV)</button></div>
+        <div class="data-grid">${rows.map(([l, v]) => `<div><span class="muted small">${l}</span><b>${v}</b></div>`).join('')}</div>
+        <p class="muted small-note">Alles staat in een beveiligde Supabase-database in Europa (Ierland). Bonnen en documenten worden daarnaast in OneDrive bewaard.</p>
+      </section>
+      ${settingsVersion()}
+      <section class="card"><div class="card-head"><h2>Wat is er nieuw</h2></div>
+        <ul class="changelog">${CHANGELOG.map(([v, d, t]) => `<li><b>v${v}</b> <span class="muted small">${fdate(d)}</span><div>${esc(t)}</div></li>`).join('')}</ul>
+      </section>
+      <section class="card"><div class="card-head"><h2>Account & app</h2></div>
         <p>Ingelogd als <b>${esc(store.user?.name)}</b>${store.user?.email ? ` (${esc(store.user.email)})` : ''}.</p>
         <p class="muted">${store.mode === 'demo' ? '⚠︎ Demomodus: de gegevens staan alleen in deze browser. Koppel Supabase via config.js om samen te werken.' : 'Verbonden met de gedeelde LUMAR-database. Wijzigingen zijn direct zichtbaar voor jullie allebei.'}</p>
         <div class="row-actions">
@@ -1227,7 +1297,9 @@ const pages = {
           <button class="btn" data-action="logout">Uitloggen</button>
           ${store.mode === 'demo' ? '<button class="btn ghost danger-text" data-action="reset-demo">Demogegevens wissen</button>' : ''}
         </div>
-      </section>`;
+      </section>
+      <section class="card"><div class="card-head"><h2>Juridisch</h2></div>
+        <p><a class="link" href="privacy.html" target="_blank" rel="noopener">Privacybeleid ↗</a> · <a class="link" href="terms.html" target="_blank" rel="noopener">Gebruiksvoorwaarden ↗</a></p></section>`;
   },
 };
 
@@ -1310,7 +1382,7 @@ const MODULES = {
   branding: { name: 'Branding', desc: "Kleuren, logo's en vaste teksten", color: '#6b4f8a', pages: [['brand', 'Merkkit']], quick: [] },
   documenten: { name: 'Documenten', desc: 'Bonnen, mail, documenten en OneDrive', color: '#46696a', pages: [['receipts', 'Bonnen'], ['inbox', 'Mail'], ['docs', 'Documenten'], ['onedrive', 'OneDrive']], quick: [['doc', '＋ Document', 'primary']] },
   website: { name: 'Website', desc: 'Webshop, biedingen, aanbiedingen en zoekopdrachten', color: '#2b2924', pages: [['web-shop', 'Webshop'], ['web-bids', 'Biedingen'], ['web-offers', 'Aanbiedingen'], ['web-alerts', 'Zoekopdrachten']], quick: [] },
-  instellingen: { name: 'Instellingen', desc: 'Btw, winstverdeling en account', color: '#5f5a50', pages: [['settings', 'Instellingen']], quick: [] },
+  instellingen: { name: 'Instellingen', desc: 'Account, team, bedrijf en koppelingen', color: '#5f5a50', pages: [['settings', 'Overzicht'], ['set-team', 'Team & apparaten'], ['set-business', 'Bedrijf & belasting'], ['set-catalog', 'Merken & modellen'], ['set-integrations', 'Koppelingen'], ['set-data', 'Gegevens & app']], quick: [] },
 };
 // ───────────── Mobiel: bovenbalk met subpagina's, onderbalk met apps ─────────────
 const MBAR = ['voorraad', 'financien', 'marketing'];
@@ -2127,16 +2199,27 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 42;
+const APP_VERSION = 43;
 const APP_BUILD = '2026-12-01';
 let latestVersion = null, versionChecked = false;
+// Laatste updates (nieuwste bovenaan)
+const CHANGELOG = [
+  [43, '2026-12-01', 'Instellingen opgesplitst in overzichtelijke subpagina\'s met extra uitleg.'],
+  [42, '2026-12-01', 'Wishlist: plak een link, de app haalt merk, model, vraagprijs en foto\'s op.'],
+  [41, '2026-12-01', 'Bon scannen betrouwbaarder: meerdere AI-modellen en de bon blijft bewaard als het mislukt.'],
+  [40, '2026-12-01', 'Website: links pas zodra het horloge binnen is, Engelse tekst automatisch vertaald.'],
+  [39, '2026-12-01', 'Website: horloges die onderweg zijn tonen als "Binnenkort".'],
+  [38, '2026-12-01', 'Bank: geen dubbele Knab-transacties meer, koppelen aan een inkoop.'],
+  [37, '2026-12-01', 'Foto\'s en bonnen kiezen uit OneDrive; zien waaraan een bestand gekoppeld is.'],
+  [36, '2026-12-01', 'Versie-blok bij Instellingen.'],
+];
 async function checkVersion() {
   versionChecked = true;
   try {
     const txt = await fetch(`sw.js?t=${Date.now()}`, { cache: 'no-store' }).then(r => r.text());
     latestVersion = +(txt.match(/lumar-v(\d+)/) || [])[1] || null;
   } catch { latestVersion = null; }
-  if (route.page === 'settings') render();
+  if (route.mod === 'instellingen') render();
 }
 function settingsVersion() {
   if (!versionChecked) checkVersion();
@@ -2354,7 +2437,7 @@ Object.assign(pages, {
     const v = vatReturn(st, yy, q);
     const daysLeft = daysBetween(today(), v.deadline);
     const years = [...new Set([cq.y, cq.y - 1, ...st.watches.filter(w => w.sale_date).map(w => +w.sale_date.slice(0, 4))])].sort((a, b) => b - a);
-    if (!vatOn(st.settings)) return head('Btw-aangifte') + `<div class="banner">${isOfficial(st.settings) ? 'De btw-berekening staat uit (bijvoorbeeld omdat jullie de kleineondernemersregeling gebruiken). Zet hem aan bij Instellingen als jullie btw moeten afdragen.' : 'Jullie zijn nog geen officieel bedrijf, dus er wordt geen btw berekend. Zodra jullie ingeschreven zijn bij de KvK, zet je dit om bij <a class="link" data-go="instellingen/settings">Instellingen → Bedrijfsvorm</a>.'}</div>`;
+    if (!vatOn(st.settings)) return head('Btw-aangifte') + `<div class="banner">${isOfficial(st.settings) ? 'De btw-berekening staat uit (bijvoorbeeld omdat jullie de kleineondernemersregeling gebruiken). Zet hem aan bij Instellingen als jullie btw moeten afdragen.' : 'Jullie zijn nog geen officieel bedrijf, dus er wordt geen btw berekend. Zodra jullie ingeschreven zijn bij de KvK, zet je dit om bij <a class="link" data-go="instellingen/set-business">Instellingen → Bedrijfsvorm</a>.'}</div>`;
     const state = v.vat <= 0 ? ['ok', 'Niets af te dragen in dit kwartaal. Doe wel aangifte (met € 0) als de Belastingdienst die heeft klaargezet.'] : v.open <= 0.005 ? ['ok', `Afgedragen: ${euro(v.paid)}. Dit kwartaal is klaar.`] : today() <= v.to ? ['', `Het kwartaal loopt nog. Tot nu toe ${euro(v.vat)} btw.`] : daysLeft < 0 ? ['bad', `De deadline (${fdate(v.deadline)}) is ${-daysLeft} dagen verstreken. Nog af te dragen: ${euro(v.open)}.`] : ['bad', `Nog ${daysLeft} dagen: aangifte en betaling uiterlijk ${fdate(v.deadline)}. Nog af te dragen: ${euro(v.open)}.`];
     return head('Btw-aangifte', 'Per kwartaal, volgens de margeregeling. Aangifte doe je in Mijn Belastingdienst Zakelijk.', `<select class="period" data-uikey="vatYear">${options(years.map(x => [x, x]), yy)}</select>`) + `
       <div class="toolbar"><div class="tabs">${[1, 2, 3, 4].map(k => `<button class="${k === q ? 'on' : ''}" data-action="set-ui" data-key="vatQ" data-value="${k}">K${k} <small>${fdate(vatReturn(st, yy, k).deadline)}</small></button>`).join('')}</div></div>
@@ -2384,7 +2467,7 @@ Object.assign(pages, {
 
   tax() {
     const st = S(), cy = +today().slice(0, 4), y = +(ui.taxYear || cy), t = taxYear(y);
-    if (!isOfficial(st.settings)) return head('Belastingen') + `<div class="banner">Jullie zijn nog geen officieel bedrijf, dus de app rekent geen inkomstenbelasting of ondernemersaftrek uit. Zodra jullie ingeschreven zijn bij de KvK, zet je dit om bij <a class="link" data-go="instellingen/settings">Instellingen → Bedrijfsvorm</a>.</div>`;
+    if (!isOfficial(st.settings)) return head('Belastingen') + `<div class="banner">Jullie zijn nog geen officieel bedrijf, dus de app rekent geen inkomstenbelasting of ondernemersaftrek uit. Zodra jullie ingeschreven zijn bij de KvK, zet je dit om bij <a class="link" data-go="instellingen/set-business">Instellingen → Bedrijfsvorm</a>.</div>`;
     const pot = taxPot(st, y), bal = bankBalance(st);
     const years = [...new Set([cy, cy - 1])];
     return head('Belastingen', 'Belastingpotje en een indicatie van de inkomstenbelasting per vennoot.', `<select class="period" data-uikey="taxYear">${options(years.map(x => [x, x]), y)}</select>`) + `
@@ -2423,7 +2506,7 @@ Object.assign(pages, {
     const btns = `${con ? `<button class="btn" data-action="social-refresh" ${social.loading ? 'disabled' : ''}>${social.loading ? 'Bijwerken…' : '↻ Bijwerken'}</button>` : ''}<button class="btn primary" data-action="ig-new">＋ Nieuwe post</button>`;
     const intro = 'Jullie Instagram-account: volgers, posts en wat er nog klaarstaat. Plaatsen gaat rechtstreeks vanuit de app; de cijfers worden automatisch opgehaald.';
     if (!integ) return head('Instagram', intro, btns) + '<div class="banner">Laden…</div>';
-    if (!con) return head('Instagram', intro, btns) + `<div class="banner">Instagram is nog niet gekoppeld. Dat doe je bij <a class="link" data-go="instellingen/settings">Instellingen → Koppelingen</a>.</div>`;
+    if (!con) return head('Instagram', intro, btns) + `<div class="banner">Instagram is nog niet gekoppeld. Dat doe je bij <a class="link" data-go="instellingen/set-integrations">Instellingen → Koppelingen</a>.</div>`;
     const ig = social.data?.instagram, prof = ig?.profile, media = ig?.media || [];
     const fmt = x => n(x).toLocaleString('nl-NL');
     const snaps = items('socialstat').filter(x => x.ig_followers != null).sort((a, b) => a.date.localeCompare(b.date));
@@ -2453,7 +2536,7 @@ Object.assign(pages, {
     const btns = `${con ? `<button class="btn" data-action="social-refresh" ${social.loading ? 'disabled' : ''}>${social.loading ? 'Bijwerken…' : '↻ Bijwerken'}</button>` : ''}<button class="btn primary" data-action="tt-new">＋ Nieuwe TikTok</button>`;
     const intro = 'Jullie TikTok-account: volgers, video\'s en wat er nog klaarstaat. De cijfers worden automatisch opgehaald.';
     if (!integ) return head('TikTok', intro, btns) + '<div class="banner">Laden…</div>';
-    if (!con) return head('TikTok', intro, btns) + `<div class="banner">TikTok is nog niet gekoppeld. Dat doe je bij <a class="link" data-go="instellingen/settings">Instellingen → Koppelingen</a>.</div>`;
+    if (!con) return head('TikTok', intro, btns) + `<div class="banner">TikTok is nog niet gekoppeld. Dat doe je bij <a class="link" data-go="instellingen/set-integrations">Instellingen → Koppelingen</a>.</div>`;
     const tt = social.data?.tiktok, prof = tt?.profile, vids = tt?.videos || [];
     const fmt = x => n(x).toLocaleString('nl-NL');
     const snaps = items('socialstat').filter(x => x.tt_followers != null).sort((a, b) => a.date.localeCompare(b.date));
@@ -2486,7 +2569,7 @@ Object.assign(pages, {
     const ready = integ?.gmail?.connected;
     return head('Mail', 'Bonnen en bevestigingen uit Gmail. Koppel ze aan een inkoop of uitgave.') + itemsBanner() + `
       ${gmailStale() ? GMAIL_STALE_HTML : ''}
-      ${!ready ? `<div class="banner">Gmail is nog niet gekoppeld. Dat doe je bij <a class="link" data-go="instellingen/settings">Instellingen → Koppelingen</a>.</div>` : ''}
+      ${!ready ? `<div class="banner">Gmail is nog niet gekoppeld. Dat doe je bij <a class="link" data-go="instellingen/set-integrations">Instellingen → Koppelingen</a>.</div>` : ''}
       <div class="toolbar"><input class="search" id="mailSearch" placeholder="Zoek op onderwerp, afzender of tekst…" value="${esc(ui.mailSearch || '')}">${tabsHtml('mailFilter', [['new', 'Nieuw', cnt('new')], ['linked', 'Gekoppeld', cnt('linked')], ['ignored', 'Genegeerd', cnt('ignored')], ['all', 'Alles', all.length]])}</div>
       ${list.length ? `<div class="card flush mail-list">${list.slice(0, 200).map(m => `<div class="mail-row ${(m.status || 'new') !== 'new' ? 'done' : ''}" data-action="mail-open" data-id="${m.id}">
           <div class="mail-from">${esc(mailSender(m.from))}</div>
@@ -2666,7 +2749,7 @@ Object.assign(pages, {
   onedrive() {
     const connected = integ?.onedrive?.connected;
     if (connected && !odRows) loadOdLinks().then(() => route.page === 'onedrive' && render()).catch(() => {});
-    if (!connected) return head('OneDrive', 'Bekijk en beheer jullie OneDrive-bestanden vanuit de app.') + `<div class="banner">OneDrive is nog niet gekoppeld. Dat doe je bij <a class="link" data-go="instellingen/settings">Instellingen → Koppelingen</a>.</div>`;
+    if (!connected) return head('OneDrive', 'Bekijk en beheer jullie OneDrive-bestanden vanuit de app.') + `<div class="banner">OneDrive is nog niet gekoppeld. Dat doe je bij <a class="link" data-go="instellingen/set-integrations">Instellingen → Koppelingen</a>.</div>`;
     const cur = odCur();
     const searching = od.search !== null;
     const data = searching ? od.search : od.cache[cur.id];
@@ -2888,13 +2971,14 @@ function showApp() {
   document.activeElement?.blur?.(); setTimeout(healViewport, 250);
   store.onUploaded = () => scheduleOneDriveSync();
   const qs = new URLSearchParams(location.search);
+  if ((qs.get('connected') || qs.get('koppelfout')) && location.hash === '#instellingen/settings') history.replaceState(null, '', location.pathname + location.search + '#instellingen/set-integrations');
   if (qs.get('connected')) { toast(({ onedrive: 'OneDrive', instagram: 'Instagram', tiktok: 'TikTok', knab: 'Knab' }[qs.get('connected')] || 'Koppeling') + ' is gekoppeld'); if (qs.get('connected') === 'knab') { bankAutoDone = true; setTimeout(() => loadIntegrations().then(() => bankSync(true)), 800); } history.replaceState(null, '', location.pathname + location.hash); }
   if (qs.get('koppelfout')) { toast('Koppelen mislukt: ' + qs.get('koppelfout'), 'bad'); history.replaceState(null, '', location.pathname + location.hash); }
   go(location.hash.slice(1) || 'home');
-  loadIntegrations().then(() => { if (['settings', 'inbox', 'tiktok', 'instagram', 'bank'].includes(route.page)) render(); });
-  loadTeam().then(() => { if (route.page === 'settings') render(); });
-  loadDevices().then(() => { if (route.page === 'settings') render(); });
-  store.onPresence = () => { if (route.page === 'settings' && !$('#modalRoot').children.length && !document.activeElement?.matches('input,select,textarea')) render(); };
+  loadIntegrations().then(() => { if (route.mod === 'instellingen' || ['inbox', 'tiktok', 'instagram', 'bank'].includes(route.page)) render(); });
+  loadTeam().then(() => { if (route.mod === 'instellingen') render(); });
+  loadDevices().then(() => { if (route.mod === 'instellingen') render(); });
+  store.onPresence = () => { if (['settings', 'set-team'].includes(route.page) && !$('#modalRoot').children.length && !document.activeElement?.matches('input,select,textarea')) render(); };
 }
 
 $('#loginForm').addEventListener('submit', async e => {
