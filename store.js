@@ -184,12 +184,14 @@ async function cloudStore(config, onRemoteChange) {
       store.state.settings[key] = value;
     },
     async upload(blob, folder) {
+      if (blob?.__path) return blob.__path; // al opgeslagen (gekozen uit OneDrive)
       const ext = (blob.type.split('/')[1] || 'bin').replace('jpeg', 'jpg').replace('quicktime', 'mov').replace('x-m4v', 'm4v');
       const path = `${folder}/${uuid()}.${ext}`;
       check(await sb.storage.from(BUCKET).upload(path, blob, { contentType: blob.type, upsert: false }));
       store.onUploaded?.(path);
       return path;
     },
+    async oneDriveLinks() { return check(await sb.from('sync_log').select('path,remote_id,remote_path').eq('provider', 'onedrive')); },
     async invoke(name, body = {}) {
       const { data, error } = await sb.functions.invoke(name, { body });
       if (error) {

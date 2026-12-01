@@ -725,3 +725,25 @@ a.chip { text-decoration: none; }
 }
 .version-row { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
 .version-row b { font-family: var(--serif); font-size: 20px; }
+/* OneDrive kiezen in formulieren */
+.file-pick { display: flex; gap: 8px; align-items: center; }
+.file-pick input[type=file] { flex: 1; min-width: 0; }
+.file-pick .od-pick { flex: none; white-space: nowrap; }
+.od-chosen { display: block; margin-top: 6px; color: var(--ink); }
+.od-chosen .link { margin-left: 6px; }
+.od-link { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; padding: 2px 8px; border-radius: 99px; border: 1px solid #d9cfb4; background: #f6efe0; color: #6b5420; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.od-link:hover { background: #efe4cc; }
+.od-linked { color: #6b5420; font-weight: 600; }
+.odp .search { width: 100%; margin-bottom: 8px; }
+.odp .crumbs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; font-size: 13px; }
+.odp-list { list-style: none; margin: 0; padding: 0; max-height: 55vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; }
+.odp-list li { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); cursor: pointer; min-height: 48px; }
+.odp-list li:last-child { border-bottom: 0; }
+.odp-list li:hover { background: #f6f2e8; }
+.odp-list li > div { flex: 1; min-width: 0; display: grid; }
+.odp-list li b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.odp-list li.busy { opacity: .6; pointer-events: none; }
+.odp-list .ficon { font-size: 20px; }
+.b-photo { position: relative; }
+.b-od { position: absolute; right: -6px; bottom: -6px; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line-2); background: var(--card); font-size: 11px; line-height: 1; padding: 0; cursor: pointer; }
+@media (max-width: 860px) { .file-pick { flex-wrap: wrap; } .file-pick .od-pick { width: 100%; justify-content: center; } .odp-list { max-height: none; } }

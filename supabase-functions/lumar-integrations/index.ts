@@ -55,6 +55,39 @@ Deno.serve(async req => {
         const id = await uploadToOneDrive(token, safeName(body.name), bytes, body.mime || 'application/octet-stream', body.parentId || null);
         return json({ id });
       }
+      // Bestand uit OneDrive gebruiken als foto of bon: kopie in de app-opslag, onthouden waar het vandaan komt
+      case 'od-import': {
+        const token = await msToken(db);
+        const id = encodeURIComponent(String(body.itemId || ''));
+        const kind = body.kind === 'photos' ? 'photos' : 'receipts';
+        const it = await graph(token, `/me/drive/items/${id}?$select=id,name,size,file,parentReference`);
+        if (!it.file) throw new HttpError(400, 'Kies een bestand, geen map');
+        const mime = String(it.file.mimeType || '');
+        const isImg = mime.startsWith('image/') || /\.(heic|heif|jpe?g|png|webp)$/i.test(it.name);
+        if (kind === 'photos' && !isImg) throw new HttpError(400, 'Kies een foto (jpg, png of heic)');
+        if (!isImg && mime !== 'application/pdf' && !/\.pdf$/i.test(it.name) && kind === 'receipts' && !body.any) throw new HttpError(400, 'Kies een foto of pdf');
+        let bytes: Uint8Array | null = null, outMime = mime || 'application/octet-stream';
+        // foto's (ook HEIC van de iPhone) als JPG van max. 2000px ophalen
+        if (isImg && (kind === 'photos' || /heic|heif/i.test(mime + it.name) || (it.size || 0) > 6e6)) {
+          const t = await fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${id}/thumbnails/0/c2000x2000/content`, { headers: { Authorization: `Bearer ${token}` } });
+          if (t.ok) { bytes = new Uint8Array(await t.arrayBuffer()); outMime = 'image/jpeg'; }
+        }
+        if (!bytes) {
+          if ((it.size || 0) > 45e6) throw new HttpError(400, 'Bestand is te groot (max. 45 MB)');
+          const r = await fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${id}/content`, { headers: { Authorization: `Bearer ${token}` } });
+          if (!r.ok) throw new HttpError(400, `Downloaden uit OneDrive mislukt (${r.status})`);
+          bytes = new Uint8Array(await r.arrayBuffer());
+          if (/\.pdf$/i.test(it.name) && !mime) outMime = 'application/pdf';
+        }
+        const extn = outMime === 'image/jpeg' ? '.jpg' : (ext(it.name, outMime) || '.bin');
+        const dir = ['photos', 'receipts', 'docs', 'brand'].includes(body.folder) ? body.folder : kind;
+        const path = `${dir}/${crypto.randomUUID()}${extn.toLowerCase()}`;
+        const { error } = await db.storage.from(BUCKET).upload(path, bytes, { contentType: outMime, upsert: false });
+        if (error) throw error;
+        const folder = decodeURIComponent(String(it.parentReference?.path || '').replace(/^\/drive\/root:?/, ''));
+        await db.from('sync_log').upsert({ path, provider: 'onedrive', remote_path: `import:${folder}/${it.name}`, remote_id: it.id, synced_at: new Date().toISOString() });
+        return json({ path, name: it.name, mime: outMime, size: bytes.length });
+      }
       case 'od-delete': {
         const token = await msToken(db);
         await graph(token, `/me/drive/items/${encodeURIComponent(body.itemId)}`, { method: 'DELETE' });
@@ -153,7 +186,8 @@ async function syncOneDrive(db: ReturnType<typeof admin>) {
   const wanted = await wantedFiles(db);
   const { data: done } = await db.from('sync_log').select('path,remote_path').eq('provider', 'onedrive');
   const doneMap = new Map((done || []).map(d => [d.path, d.remote_path]));
-  const todo = wanted.filter(f => doneMap.get(f.path) !== f.remote);
+  // bestanden die uit OneDrive komen (import:) staan daar al: niet nog eens uploaden
+  const todo = wanted.filter(f => { const d = doneMap.get(f.path); return d !== f.remote && !String(d || '').startsWith('import:'); });
   const errors: string[] = []; let uploaded = 0;
   for (const f of todo.slice(0, PER_CALL)) {
     try {

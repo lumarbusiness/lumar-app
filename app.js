@@ -47,6 +47,7 @@ const PERIODS = [['month', 'Deze maand'], ['quarter', 'Dit kwartaal'], ['year', 
 const periodSelect = (key, uiKey) => `<select class="period" data-uikey="${uiKey}">${options(PERIODS, key)}</select>`;
 
 async function compressImage(file, max = 1600) {
+  if (file?.__path) return file;
   if (!file || !file.type.startsWith('image/')) return file;
   const img = await createImageBitmap(file).catch(() => null);
   if (!img) return file;
@@ -79,7 +80,12 @@ function fieldHtml(f) {
   if (f.type === 'select') input = `<select name="${f.name}" ${req}>${options(f.options, v)}</select>`;
   else if (f.type === 'textarea') input = `<textarea name="${f.name}" rows="3" placeholder="${esc(f.placeholder || '')}">${esc(v)}</textarea>`;
   else if (f.type === 'money') input = `<input name="${f.name}" type="number" step="0.01" min="${f.allowNegative ? '' : '0'}" inputmode="decimal" value="${esc(v)}" placeholder="0,00" ${req}>`;
-  else if (f.type === 'file') input = `<input name="${f.name}" type="file" accept="${f.accept || 'image/*,application/pdf'}" ${f.multiple ? 'multiple' : ''}>`;
+  else if (f.type === 'file') {
+    const acc = f.accept || 'image/*,application/pdf';
+    const kind = /pdf|docx/.test(acc) ? 'receipts' : 'photos';
+    input = `<input name="${f.name}" type="file" accept="${acc}" ${f.multiple ? 'multiple' : ''}>`;
+    if (!f.multiple && integ?.onedrive?.connected) input = `<div class="file-pick">${input}<button type="button" class="btn small od-pick" data-odpick="${f.name}" data-kind="${kind}" data-any="${/docx/.test(acc) ? 1 : ''}">☁ Uit OneDrive</button></div><small class="od-chosen" hidden></small>`;
+  }
   else if (f.type === 'checkbox') return `<label class="field check ${f.wide ? 'wide' : ''}" data-field="${f.name}"><input name="${f.name}" type="checkbox" ${v ? 'checked' : ''}> ${esc(f.label)}</label>`;
   else input = `<input name="${f.name}" type="${f.type || 'text'}" value="${esc(v)}" placeholder="${esc(f.placeholder || '')}" ${req} ${f.list ? `list="dl-${f.name}"` : ''}>${f.list ? `<datalist id="dl-${f.name}">${f.list.map(x => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}`;
   return `<label class="field ${f.wide ? 'wide' : ''}" data-field="${f.name}"><span>${esc(f.label)}</span>${input}${f.hint ? `<small>${esc(f.hint)}</small>` : ''}</label>`;
@@ -89,7 +95,7 @@ function formValues(form) {
   const d = {};
   for (const el of form.elements) {
     if (!el.name || el.disabled) continue;
-    if (el.type === 'file') d[el.name] = el.multiple ? [...el.files] : el.files[0] || null;
+    if (el.type === 'file') d[el.name] = el.multiple ? [...el.files] : el.files[0] || odFile(el);
     else if (el.type === 'checkbox') d[el.name] = el.checked;
     else d[el.name] = el.value;
   }
@@ -208,7 +214,7 @@ function purchaseForm(opts = {}) {
       <input class="b-est" type="number" step="0.01" min="0" inputmode="decimal" placeholder="Waarde €" aria-label="Geschatte verkoopwaarde">
       <input class="b-disc" type="number" step="0.01" min="0" inputmode="decimal" placeholder="Korting €" aria-label="Korting">
       <input class="b-share" type="number" step="0.01" min="0" inputmode="decimal" placeholder="Kosten €" aria-label="Kosten">
-      <label class="b-photo" title="Foto toevoegen"><input type="file" accept="image/*" class="b-photo-in" hidden><span>📷</span></label>
+      <label class="b-photo" title="Foto toevoegen"><input type="file" accept="image/*" class="b-photo-in" hidden><span>📷</span>${integ?.onedrive?.connected ? '<button type="button" class="b-od" data-odpick-row title="Foto uit OneDrive">☁</button>' : ''}</label>
       <span class="b-alloc muted"></span>
       <button type="button" class="x b-del" title="Verwijderen">×</button>
     </div>`;
@@ -259,7 +265,7 @@ function purchaseForm(opts = {}) {
     const sel = e.target;
     if (sel.matches('select[name=brand], select[name=model]')) await catalogChange(sel, $('select[name=brand]', f.form), $('select[name=model]', f.form));
     else if (sel.matches('.b-brand, .b-model')) { const row = sel.closest('.batch-row'); await catalogChange(sel, $('.b-brand', row), $('.b-model', row)); }
-    else if (sel.matches('.b-photo-in')) { const lab = sel.closest('.b-photo'); lab.classList.toggle('has', !!sel.files[0]); lab.title = sel.files[0]?.name || 'Foto toevoegen'; return; }
+    else if (sel.matches('.b-photo-in')) { clearOdFile(sel); const lab = sel.closest('.b-photo'); lab.classList.toggle('has', !!sel.files[0]); lab.title = sel.files[0]?.name || 'Foto toevoegen'; return; }
     else return;
     updateBatch(formValues(f.form), f.form);
   });
@@ -405,7 +411,7 @@ function batchData(d, form) {
   const rows = [...form.querySelectorAll('.batch-row')].map(r => ({
     el: r, brand: $('.b-brand', r).value.trim(), model: $('.b-model', r).value.trim(), reference: $('.b-ref', r).value.trim(),
     price: n($('.b-price', r).value), est: n($('.b-est', r).value), manual: n($('.b-share', r).value), manualDisc: n($('.b-disc', r).value),
-    photo: $('.b-photo-in', r).files[0] || null,
+    photo: $('.b-photo-in', r).files[0] || odFile($('.b-photo-in', r)),
   }));
   // korting: naar verhouding van de prijs, gelijk, of handmatig per horloge
   const gross = round2(rows.reduce((a, r) => a + r.price, 0));
@@ -2011,7 +2017,7 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 36;
+const APP_VERSION = 37;
 const APP_BUILD = '2026-12-01';
 let latestVersion = null, versionChecked = false;
 async function checkVersion() {
@@ -2429,6 +2435,99 @@ async function syncSocialPosts(d) {
   const cur = items('socialstat').find(x => x.date === snap.date);
   if (!cur || cur.ig_followers !== snap.ig_followers || cur.tt_followers !== snap.tt_followers) await saveItem('socialstat', cur?.id, snap);
 }
+
+// ───────────── Bestanden kiezen uit OneDrive (in plaats van de verkenner van je computer) ─────────────
+const odFile = el => el?.dataset?.odpath ? { __path: el.dataset.odpath, name: el.dataset.odname || 'bestand', type: el.dataset.odmime || '', size: +el.dataset.odsize || 0 } : null;
+function clearOdFile(el) {
+  if (!el?.dataset?.odpath) return;
+  for (const k of ['odpath', 'odname', 'odmime', 'odsize']) delete el.dataset[k];
+  const chip = el.closest('.field')?.querySelector('.od-chosen'); if (chip) { chip.hidden = true; chip.innerHTML = ''; }
+}
+function odPick({ kind = 'receipts', any = false } = {}) {
+  return new Promise(resolve => {
+    let stack = [{ id: '', name: 'OneDrive' }], results = null, picked = null;
+    const dlg = openDialog(`<div class="modal-body odp"><header><div><div class="eyebrow">OneDrive</div><h2>${kind === 'photos' ? 'Foto kiezen' : 'Bestand kiezen'}</h2></div><button type="button" class="x" data-close aria-label="Sluiten">×</button></header>
+      <input class="search" placeholder="Zoek in OneDrive… (Enter)"><div class="crumbs"></div><ul class="odp-list"></ul></div>`, 'odp-dlg');
+    dlg.addEventListener('close', () => resolve(picked));
+    const okType = f => f.folder || (kind === 'photos' ? /^image\//.test(f.mime || '') || /\.(heic|heif|jpe?g|png|webp)$/i.test(f.name) : any || /^image\/|pdf/.test(f.mime || '') || /\.(pdf|heic|jpe?g|png)$/i.test(f.name));
+    const draw = () => {
+      const cur = stack[stack.length - 1], data = results || od.cache[cur.id];
+      $('.crumbs', dlg).innerHTML = results ? '<button class="link" data-odp-back>← Terug naar mappen</button>' : stack.map((c, i) => `${i ? '<span class="muted">›</span>' : ''}<button class="link" data-odp-crumb="${i}">${esc(c.name)}</button>`).join(' ');
+      if (!data) { $('.odp-list', dlg).innerHTML = '<li class="muted">Laden…</li>'; return; }
+      const lm = odLinkMap();
+      const items = (data.children || []).filter(okType).sort((a, b) => (b.folder - a.folder) || a.name.localeCompare(b.name, 'nl'));
+      $('.odp-list', dlg).innerHTML = items.length ? items.map(f => { const l = lm.get(f.id); return `<li data-odp-id="${esc(f.id)}" data-odp-name="${esc(f.name)}" data-odp-folder="${f.folder ? 1 : ''}"><span class="ficon">${fileIcon(f)}</span><div><b>${esc(f.name)}</b><small class="muted">${f.folder ? `${f.childCount ?? ''} items` : `${fileSize(f.size)}${f.modified ? ' · ' + new Date(f.modified).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' }) : ''}`}${l ? ` · <span class="od-linked">🔗 ${esc(l.map(x => x.label).join(', '))}</span>` : ''}</small></div>${f.folder ? '<span class="chev">›</span>' : ''}</li>`; }).join('') : `<li class="muted">${results ? 'Niets gevonden.' : 'Deze map heeft geen passende bestanden.'}</li>`;
+    };
+    const open = async id => { draw(); if (!od.cache[id]) { try { od.cache[id] = await store.invoke('lumar-integrations', { action: 'od-list', itemId: id || undefined }); } catch (e) { toast(e.message, 'bad'); } } draw(); };
+    $('.search', dlg).addEventListener('keydown', async e => {
+      if (e.key !== 'Enter') return; e.preventDefault();
+      const q = e.target.value.trim(); if (!q) { results = null; draw(); return; }
+      results = { children: [] }; $('.odp-list', dlg).innerHTML = '<li class="muted">Zoeken…</li>';
+      try { results = await store.invoke('lumar-integrations', { action: 'od-search', q }); } catch (err) { toast(err.message, 'bad'); results = null; }
+      draw();
+    });
+    dlg.addEventListener('click', async e => {
+      const t = e.target;
+      if (t.closest('[data-odp-back]')) { results = null; $('.search', dlg).value = ''; draw(); return; }
+      const c = t.closest('[data-odp-crumb]'); if (c) { stack = stack.slice(0, +c.dataset.odpCrumb + 1); open(stack[stack.length - 1].id); return; }
+      const li = t.closest('[data-odp-id]'); if (!li) return;
+      if (li.dataset.odpFolder) { results = null; stack.push({ id: li.dataset.odpId, name: li.dataset.odpName }); open(li.dataset.odpId); return; }
+      li.classList.add('busy'); li.querySelector('small').textContent = 'Ophalen uit OneDrive…';
+      try { picked = await store.invoke('lumar-integrations', { action: 'od-import', itemId: li.dataset.odpId, kind, any }); picked.od_id = li.dataset.odpId; odRows = null; dlg.close(); }
+      catch (err) { toast(err.message, 'bad'); draw(); }
+    });
+    loadOdLinks().then(draw).catch(() => {});
+    open('');
+  });
+}
+function setOdFile(input, f) {
+  Object.assign(input.dataset, { odpath: f.path, odname: f.name, odmime: f.mime, odsize: String(f.size || 0) });
+  input.value = '';
+  const chip = input.closest('.field')?.querySelector('.od-chosen');
+  if (chip) { chip.hidden = false; chip.innerHTML = `☁ <b>${esc(f.name)}</b> uit OneDrive <button type="button" class="link" data-odclear>wissen</button>`; }
+}
+// klikken op "Uit OneDrive" (vóór de label-klik die anders de verkenner opent)
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-odpick], [data-odpick-row], [data-odclear]'); if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  if (b.matches('[data-odclear]')) { clearOdFile(b.closest('.field')?.querySelector('input[type=file]')); return; }
+  if (b.matches('[data-odpick-row]')) {
+    const lab = b.closest('.b-photo'), inp = $('.b-photo-in', lab);
+    const f = await odPick({ kind: 'photos' }); if (!f) return;
+    inp.value = ''; Object.assign(inp.dataset, { odpath: f.path, odname: f.name, odmime: f.mime, odsize: String(f.size || 0) });
+    lab.classList.add('has'); lab.title = `${f.name} (OneDrive)`; return;
+  }
+  const inp = b.closest('.field')?.querySelector(`input[type=file][name="${b.dataset.odpick}"]`);
+  const f = await odPick({ kind: b.dataset.kind, any: !!b.dataset.any }); if (f && inp) setOdFile(inp, f);
+}, true);
+document.addEventListener('change', e => { if (e.target.matches?.('input[type=file]') && e.target.files?.length) clearOdFile(e.target); }, true);
+
+// Waaraan is een OneDrive-bestand gekoppeld? (via de synchronisatie-administratie: OneDrive-id → bestand in de app → inkoop/uitgave/…)
+let odRows = null; // [{path, remote_id}] uit sync_log
+function pathTargets() {
+  const st = S(), m = new Map(), add = (p, t) => p && (m.get(p) || m.set(p, []).get(p)).push(t);
+  for (const w of st.watches) { add(w.photo_path, { label: `Foto · ${wname(w)}`, action: 'watch', id: w.id }); add(w.receipt_path, { label: `Bon · ${wname(w)}`, action: 'watch', id: w.id }); }
+  for (const b of st.purchase_batches) add(b.receipt_path, { label: `Bon · bestelling${b.reference ? ' ' + b.reference : b.platform ? ' ' + b.platform : ''}`, go: 'voorraad/purchases' });
+  for (const e of st.expenses) add(e.receipt_path, { label: `Bon · ${e.description || 'uitgave'}`, action: 'edit-expense', id: e.id });
+  for (const it of st.items || []) {
+    const d = it.data || {};
+    if (it.module === 'doc' && d.path) add(d.path, { label: `Document · ${d.name || ''}`, go: 'documenten/docs' });
+    if (it.module === 'brand' && d.path) add(d.path, { label: `Branding · ${d.name || ''}`, go: 'branding/brand' });
+  }
+  return m;
+}
+async function loadOdLinks(force = false) {
+  if (odRows && !force) return odRows;
+  odRows = await store.oneDriveLinks?.().catch(() => []) || [];
+  return odRows;
+}
+function odLinkMap() {
+  const byPath = pathTargets(), m = new Map();
+  for (const r of odRows || []) for (const t of byPath.get(r.path) || []) if (r.remote_id) (m.get(r.remote_id) || m.set(r.remote_id, []).get(r.remote_id)).push(t);
+  return m;
+}
+const odLinkBadges = (f, map = odLinkMap()) => (map.get(f.id) || []).map(t => `<button class="od-link" ${t.action ? `data-action="${t.action}" data-id="${esc(t.id)}"` : `data-action="od-goto" data-to="${t.go}"`} title="Gekoppeld aan ${esc(t.label)}">🔗 ${esc(t.label)}</button>`).join('');
+
 // ───────────── OneDrive-verkenner ─────────────
 const od = { cache: {}, loading: null, error: null, search: null };
 const odCur = () => (ui.odStack ||= [{ id: '', name: 'OneDrive' }])[ui.odStack.length - 1];
@@ -2456,6 +2555,7 @@ async function odUpload(files) {
 Object.assign(pages, {
   onedrive() {
     const connected = integ?.onedrive?.connected;
+    if (connected && !odRows) loadOdLinks().then(() => route.page === 'onedrive' && render()).catch(() => {});
     if (!connected) return head('OneDrive', 'Bekijk en beheer jullie OneDrive-bestanden vanuit de app.') + `<div class="banner">OneDrive is nog niet gekoppeld. Dat doe je bij <a class="link" data-go="instellingen/settings">Instellingen → Koppelingen</a>.</div>`;
     const cur = odCur();
     const searching = od.search !== null;
@@ -2467,7 +2567,7 @@ Object.assign(pages, {
         <div class="crumbs">${searching ? `<button class="link" data-action="od-clear">← Terug naar mappen</button> <span class="muted">Zoekresultaten voor "${esc(ui.odQuery)}"</span>` : ui.odStack.map((c, i) => `${i ? '<span class="muted">›</span>' : ''}<button class="link ${i === ui.odStack.length - 1 ? 'here' : ''}" data-action="od-crumb" data-i="${i}">${esc(c.name)}</button>`).join(' ')}</div></div>
       ${od.error ? `<div class="banner">${esc(od.error)}</div>` : ''}
       ${!data ? empty('Laden…') : items.length ? `<div class="card flush"><table class="table files"><thead><tr><th>Naam</th><th>Gewijzigd</th><th class="r">Grootte</th><th></th></tr></thead><tbody>
-        ${items.map(f => `<tr data-action="${f.folder ? 'od-open' : 'od-file'}" data-id="${esc(f.id)}" data-name="${esc(f.name)}"><td><span class="ficon">${fileIcon(f)}</span><b>${esc(f.name)}</b>${f.folder && f.childCount != null ? ` <small class="muted">${f.childCount} items</small>` : ''}${searching && f.path ? `<br><small class="muted">${esc(decodeURIComponent(String(f.path).replace(/^\/drive\/root:?/, '') || '/'))}</small>` : ''}</td><td>${f.modified ? new Date(f.modified).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' }) : ''}</td><td class="r">${f.folder ? '' : fileSize(f.size)}</td><td class="r">${f.folder ? '<span class="chev">›</span>' : `<button class="link" data-action="od-dl" data-id="${esc(f.id)}" title="Downloaden">⤓</button>`}</td></tr>`).join('')}
+        ${items.map(f => `<tr data-action="${f.folder ? 'od-open' : 'od-file'}" data-id="${esc(f.id)}" data-name="${esc(f.name)}"><td><span class="ficon">${fileIcon(f)}</span><b>${esc(f.name)}</b>${f.folder ? '' : odLinkBadges(f)}${f.folder && f.childCount != null ? ` <small class="muted">${f.childCount} items</small>` : ''}${searching && f.path ? `<br><small class="muted">${esc(decodeURIComponent(String(f.path).replace(/^\/drive\/root:?/, '') || '/'))}</small>` : ''}</td><td>${f.modified ? new Date(f.modified).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' }) : ''}</td><td class="r">${f.folder ? '' : fileSize(f.size)}</td><td class="r">${f.folder ? '<span class="chev">›</span>' : `<button class="link" data-action="od-dl" data-id="${esc(f.id)}" title="Downloaden">⤓</button>`}</td></tr>`).join('')}
       </tbody></table></div>` : empty(searching ? 'Niets gevonden.' : 'Deze map is leeg.')}`;
   },
 });
@@ -2514,9 +2614,10 @@ document.addEventListener('click', async e => {
       case 'vat-pay': { const v = vatReturn(S(), +a.dataset.y, +a.dataset.q); bankEntryForm({ type: 'vat_payment', amount: v.open, description: `Btw-afdracht K${v.q} ${v.year}`, reference_id: vatRef(v.year, v.q) }); break; }
       case 'mail-link': $('dialog.detail')?.close(); linkMailForm(id); break;
       case 'mail-open': await openMail(id); break;
+      case 'od-goto': go(a.dataset.to); break;
       case 'od-open': ui.odStack.push({ id, name: a.dataset.name }); render(); $('#main').scrollTop = 0; break;
       case 'od-crumb': ui.odStack = ui.odStack.slice(0, +a.dataset.i + 1); render(); break;
-      case 'od-refresh': await odLoad(odCur().id, true); toast('Vernieuwd'); break;
+      case 'od-refresh': odRows = null; await odLoad(odCur().id, true); toast('Vernieuwd'); break;
       case 'od-clear': od.search = null; ui.odQuery = ''; render(); break;
       case 'od-file': case 'od-dl': { const win = window.open('', '_blank'); try { const r = await store.invoke('lumar-integrations', { action: 'od-download', itemId: id }); const u = a.dataset.action === 'od-dl' ? r.url : (r.webUrl || r.url); if (win && u) win.location = u; else win?.close(); } catch (err) { win?.close(); throw err; } break; }
       case 'od-mkdir': openForm({ eyebrow: 'OneDrive', title: 'Nieuwe map', submit: 'Aanmaken', fields: [{ name: 'name', label: 'Naam van de map', required: true, wide: true }], onSubmit: async d => { await store.invoke('lumar-integrations', { action: 'od-mkdir', parentId: odCur().id || null, name: d.name }); await odLoad(odCur().id, true); toast('Map aangemaakt'); } }); break;
