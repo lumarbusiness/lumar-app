@@ -1440,24 +1440,60 @@ function ideaForm(id) {
     onDelete: id ? () => deleteItem(id, 'Idee') : null,
   });
 }
-function wishForm(id) {
-  const w = id ? itemById(id) : { status: 'searching', priority: 'normal' };
-  openForm({
+function wishForm(id, preset = {}) {
+  const w = id ? itemById(id) : { status: 'searching', priority: 'normal', ...preset };
+  let photos = [...(w.photos || [])];
+  const preview = () => photos.length ? `<div class="wish-photos">${photos.map((p, i) => `<div class="photo sm" data-photo="${esc(p)}"><button type="button" class="wp-del" data-wpdel="${i}" title="Foto weghalen">×</button></div>`).join('')}</div>` : '<small class="muted">Nog geen foto\'s. Plak een link, dan haalt de app ze op.</small>';
+  const f = openForm({
     eyebrow: id ? 'Wishlist' : 'Nieuwe wens', title: id ? `${w.brand} ${w.model}` : 'Horloge op de wishlist',
+    intro: id ? '' : 'Plak de link van de advertentie (Vinted, Chrono24, Catawiki, Marktplaats…). De app vult merk, model, prijs en foto\'s dan zelf in.',
     fields: [
+      { name: 'link', label: 'Link naar de advertentie', type: 'url', wide: true, value: w.link, placeholder: 'https://www.vinted.nl/items/…' },
+      { name: 'fetchrow', type: 'html', wide: true, html: '<div class="wish-fetch"><button type="button" class="btn small" data-wishfetch>↓ Gegevens ophalen uit de link</button><span class="muted small" data-wishstatus></span></div>' },
       { name: 'brand', label: 'Merk', required: true, value: w.brand, list: [...new Set(S().watches.map(x => x.brand))] },
       { name: 'model', label: 'Model', required: true, value: w.model },
       { name: 'reference', label: 'Referentie', value: w.reference },
+      { name: 'asking_price', label: 'Vraagprijs in de advertentie (€)', type: 'money', value: w.asking_price },
       { name: 'priority', label: 'Prioriteit', type: 'select', options: PRIO, value: w.priority },
       { name: 'max_price', label: 'Max. inkoopprijs (€)', type: 'money', value: w.max_price },
       { name: 'expected_sale', label: 'Verwachte verkoopprijs (€)', type: 'money', value: w.expected_sale },
-      { name: 'link', label: 'Link (advertentie of voorbeeld)', type: 'url', wide: true, value: w.link, placeholder: 'https://' },
       { name: 'status', label: 'Status', type: 'select', options: WISH_STATUS, value: w.status },
+      { name: 'photosbox', type: 'html', wide: true, html: `<div class="field wide"><span>Foto's</span><div data-wishphotos>${preview()}</div></div>` },
       { name: 'notes', label: 'Notities', type: 'textarea', wide: true, value: w.notes },
     ],
-    onSubmit: async d => { await saveItem('wish', id, { ...d, max_price: n(d.max_price), expected_sale: n(d.expected_sale) }); toast('Wishlist bijgewerkt'); },
+    onSubmit: async d => {
+      const { fetchrow, photosbox, ...rest } = d;
+      await saveItem('wish', id, { ...rest, photos, asking_price: rest.asking_price === '' ? null : n(rest.asking_price), max_price: n(d.max_price), expected_sale: n(d.expected_sale) });
+      toast('Wishlist bijgewerkt');
+    },
     onDelete: id ? () => deleteItem(id, 'Wens') : null,
   });
+  const el = f.form.elements, box = $('[data-wishphotos]', f.form), stat = $('[data-wishstatus]', f.form);
+  const redraw = () => { box.innerHTML = preview(); loadPhotos(box); };
+  loadPhotos(box);
+  let busy = false;
+  const fetchLink = async () => {
+    const url = el.link.value.trim(); if (!url || busy) return;
+    busy = true; stat.textContent = 'Advertentie ophalen…'; $('[data-wishfetch]', f.form).disabled = true;
+    try {
+      const r = await store.invoke('lumar-ai', { action: 'link', url });
+      const set = (k, v) => { if (v != null && v !== '' && !String(el[k].value).trim()) el[k].value = v; };
+      if (r.brand) { if (!el.brand.value.trim()) el.brand.value = r.brand; } else if (!el.brand.value.trim() && r.title) el.brand.value = r.title.split(/\s+/)[0];
+      set('model', r.model || (!r.brand && r.title ? r.title.split(/\s+/).slice(1).join(' ').slice(0, 60) : ''));
+      set('reference', r.reference);
+      if (r.price) { el.asking_price.value = r.price; set('max_price', r.price); }
+      if (r.photos?.length) { photos = r.photos; redraw(); }
+      stat.textContent = `✓ Opgehaald van ${r.host}${r.price ? ` · ${euro(r.price)}` : ' · geen prijs gevonden'} · ${r.photos?.length || 0} foto's`;
+    } catch (err) { stat.textContent = err.message; }
+    finally { busy = false; $('[data-wishfetch]', f.form).disabled = false; }
+  };
+  f.form.addEventListener('click', e => {
+    if (e.target.closest('[data-wishfetch]')) { e.preventDefault(); fetchLink(); }
+    const del = e.target.closest('[data-wpdel]'); if (del) { e.preventDefault(); photos.splice(+del.dataset.wpdel, 1); redraw(); }
+  });
+  // plakken van een link = meteen ophalen (bij een nieuwe wens)
+  el.link.addEventListener('paste', () => setTimeout(() => { if (!id || !photos.length) fetchLink(); }, 50));
+  if (!id) setTimeout(() => el.link.focus(), 80);
 }
 
 // ───────────── Website: webshop, aanbiedingen (verkoop en inruil) en zoekopdrachten ─────────────
@@ -1865,7 +1901,7 @@ Object.assign(pages, {
     return head('Wishlist', 'Horloges waar jullie op jagen, met de prijs waarvoor het interessant is.', '<button class="btn primary" data-action="wish">＋ Wens</button>') + itemsBanner() + `
       <div class="toolbar">${tabsHtml('wishFilter', [['searching', 'Zoeken', all.filter(w => w.status === 'searching').length], ['bought', 'Gekocht', all.filter(w => w.status === 'bought').length], ['dropped', 'Vervallen'], ['all', 'Alles', all.length]])}</div>
       ${list.length ? `<div class="card flush"><table class="table"><thead><tr><th>Horloge</th><th>Prioriteit</th><th class="r">Max. inkoop</th><th class="r">Verwacht verkoop</th><th class="r">Potentiële winst</th><th>Link</th><th></th></tr></thead><tbody>
-        ${list.map(w => { const pot = n(w.expected_sale) - n(w.max_price); return `<tr data-action="edit-wish" data-id="${w.id}"><td><b>${esc(w.brand)} ${esc(w.model)}</b>${w.reference ? `<small class="muted"> · ${esc(w.reference)}</small>` : ''}${w.notes ? `<br><small class="muted">${esc(w.notes)}</small>` : ''}</td>
+        ${list.map(w => { const pot = n(w.expected_sale) - n(w.max_price); return `<tr data-action="edit-wish" data-id="${w.id}"><td><div class="wish-cell"><div class="photo sm" data-photo="${esc(w.photos?.[0] || '')}"><span>${esc((w.brand || '?')[0])}</span></div><div><b>${esc(w.brand)} ${esc(w.model)}</b>${w.asking_price ? `<small class="muted"> · vraagt ${euro(w.asking_price)}</small>` : ''}${w.reference ? `<small class="muted"> · ${esc(w.reference)}</small>` : ''}${w.notes ? `<br><small class="muted">${esc(w.notes)}</small>` : ''}</div></div></td>
           <td><span class="chip pr-${w.priority}">${(PRIO.find(x => x[0] === w.priority) || [])[1] || ''}</span></td><td class="r">${w.max_price ? euro(w.max_price) : '—'}</td><td class="r">${w.expected_sale ? euro(w.expected_sale) : '—'}</td>
           <td class="r">${w.max_price && w.expected_sale ? signed(pot) : '—'}</td><td>${w.link ? `<a href="${esc(w.link)}" target="_blank" rel="noopener" class="link" onclick="event.stopPropagation()">Openen ↗</a>` : ''}</td>
           <td class="r">${w.status === 'searching' ? `<button class="btn small" data-action="wish-bought" data-id="${w.id}">Gekocht → inkoop</button>` : `<span class="chip">${(WISH_STATUS.find(x => x[0] === w.status) || [])[1]}</span>`}</td></tr>`; }).join('')}
@@ -2091,7 +2127,7 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 41;
+const APP_VERSION = 42;
 const APP_BUILD = '2026-12-01';
 let latestVersion = null, versionChecked = false;
 async function checkVersion() {

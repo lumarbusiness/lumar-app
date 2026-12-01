@@ -77,7 +77,8 @@ Deno.serve(async req => {
   try {
     await requireMember(req);
     const body = await req.json().catch(() => ({}));
-    if (!['scan-receipt', 'translate'].includes(body.action)) throw new HttpError(400, 'Onbekende actie');
+    if (!['scan-receipt', 'translate', 'link'].includes(body.action)) throw new HttpError(400, 'Onbekende actie');
+    if (body.action === 'link') return json(await readListing(String(body.url || '')));
     if (!Deno.env.get('GEMINI_API_KEY') && !Deno.env.get('ANTHROPIC_API_KEY')) throw new HttpError(400, 'De AI is nog niet ingesteld: zet GEMINI_API_KEY in de Supabase-secrets.');
     if (body.action === 'translate') {
       const text = String(body.text || '').slice(0, 4000).trim();
@@ -165,4 +166,73 @@ async function claudeText(prompt: string) {
   const out = await res.json();
   if (!res.ok) throw new HttpError(400, 'AI: ' + (out?.error?.message || res.statusText));
   return (out.content || []).map((c: any) => c.text || '').join('');
+}
+
+// ───────── Advertentie-link uitlezen (wishlist): titel, prijs en foto's ─────────
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
+const decode = (t: string) => t.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&#x27;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&euro;/g, '€').replace(/&#(\d+);/g, (_, d) => String.fromCharCode(+d));
+function metas(html: string) {
+  const out: Record<string, string[]> = {};
+  for (const m of html.matchAll(/<meta\b[^>]*>/gi)) {
+    const tag = m[0];
+    const key = (tag.match(/(?:property|name|itemprop)\s*=\s*["']([^"']+)["']/i) || [])[1]?.toLowerCase();
+    const val = (tag.match(/content\s*=\s*["']([^"']*)["']/i) || [])[1];
+    if (key && val) (out[key] ||= []).push(decode(val));
+  }
+  return out;
+}
+function jsonLd(html: string) {
+  const found: any[] = [];
+  for (const m of html.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
+    try { const j = JSON.parse(m[1].trim()); const walk = (x: any) => { if (Array.isArray(x)) x.forEach(walk); else if (x && typeof x === 'object') { if (x['@graph']) walk(x['@graph']); found.push(x); } }; walk(j); } catch { /* ongeldig */ }
+  }
+  return found.find(x => /product|vehicle|offer/i.test(String(x['@type']))) || null;
+}
+const num = (v: any) => { if (v == null) return null; const s = String(v).replace(/[^\d,.\-]/g, ''); if (!s) return null; const t = /,\d{1,2}$/.test(s) ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, ''); const n = parseFloat(t); return isFinite(n) && n > 0 ? n : null; };
+
+async function readListing(url: string) {
+  if (!/^https?:\/\//i.test(url)) throw new HttpError(400, 'Plak een volledige link (https://…)');
+  const host = new URL(url).hostname.replace(/^www\./, '');
+  let html = '', status = 0;
+  try {
+    const r = await fetch(url, { headers: { 'user-agent': UA, 'accept': 'text/html,application/xhtml+xml', 'accept-language': 'nl-NL,nl;q=0.9,en;q=0.8' }, redirect: 'follow', signal: AbortSignal.timeout(20000) });
+    status = r.status; html = r.ok ? (await r.text()).slice(0, 2_000_000) : '';
+  } catch { /* geblokkeerd of te traag */ }
+  if (!html) throw new HttpError(400, `${host} laat de app de advertentie niet uitlezen${status ? ` (code ${status})` : ''}. Vul de gegevens zelf in; de link wordt wel bewaard.`);
+  const m = metas(html), ld = jsonLd(html);
+  const offer = Array.isArray(ld?.offers) ? ld.offers[0] : ld?.offers;
+  const title = ld?.name || m['og:title']?.[0] || (html.match(/<title[^>]*>([^<]*)<\/title>/i) || [])[1] || '';
+  let price = num(offer?.price ?? offer?.lowPrice) ?? num(m['product:price:amount']?.[0] ?? m['og:price:amount']?.[0] ?? m['price']?.[0]);
+  const currency = offer?.priceCurrency || m['product:price:currency']?.[0] || m['og:price:currency']?.[0] || 'EUR';
+  const imgs = new Set<string>();
+  const ldImg = ld?.image; for (const i of (Array.isArray(ldImg) ? ldImg : ldImg ? [ldImg] : [])) imgs.add(typeof i === 'string' ? i : i?.url || i?.contentUrl);
+  for (const i of m['og:image'] || []) imgs.add(i);
+  for (const i of m['twitter:image'] || []) imgs.add(i);
+  const images = [...imgs].filter(Boolean).map(i => new URL(decode(i), url).href).filter(i => /^https?:/.test(i)).slice(0, 8);
+  // merk/model/referentie (en prijs als die ontbrak) laten bepalen door de AI uit titel en beschrijving
+  const desc = (ld?.description || m['og:description']?.[0] || '').slice(0, 1500);
+  let info: any = {};
+  if (Deno.env.get('GEMINI_API_KEY')) {
+    try {
+      const text = await callGemini({ contents: [{ role: 'user', parts: [{ text: `Dit is een advertentie van een horloge op ${host}.\nTitel: ${title}\nBeschrijving: ${desc}\nPrijs volgens de pagina: ${price ?? 'onbekend'} ${currency}\n\nGeef merk, model (kort, bijv. "PRX 40" of "Seamaster 300M"), referentienummer (alleen als het er echt staat) en de vraagprijs als getal.` }] }],
+        generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: { type: 'OBJECT', properties: { brand: { type: 'STRING' }, model: { type: 'STRING' }, reference: { type: 'STRING' }, price: { type: 'NUMBER' } } } } });
+      info = JSON.parse(text);
+    } catch { /* AI niet beschikbaar: alleen de titel gebruiken */ }
+  }
+  if (!price && info.price > 0) price = info.price;
+  // foto's opslaan in de app (advertenties verdwijnen vaak)
+  const db = admin(), photos: string[] = [];
+  for (const src of images.slice(0, 6)) {
+    try {
+      const r = await fetch(src, { headers: { 'user-agent': UA, referer: url }, signal: AbortSignal.timeout(15000) });
+      const type = (r.headers.get('content-type') || '').split(';')[0];
+      if (!r.ok || !type.startsWith('image/')) continue;
+      const bytes = new Uint8Array(await r.arrayBuffer());
+      if (bytes.length < 3000 || bytes.length > 12e6) continue;
+      const path = `wish/${crypto.randomUUID()}.${type.includes('png') ? 'png' : type.includes('webp') ? 'webp' : 'jpg'}`;
+      const { error } = await db.storage.from(BUCKET).upload(path, bytes, { contentType: type });
+      if (!error) photos.push(path);
+    } catch { /* foto overslaan */ }
+  }
+  return { url, host, title: decode(String(title)).trim(), brand: info.brand || '', model: info.model || '', reference: info.reference || '', price, currency, photos };
 }
