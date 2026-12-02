@@ -2304,11 +2304,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 47;
+const APP_VERSION = 48;
 const APP_BUILD = '2026-12-02';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [48, '2026-12-02', 'Testversie om de melding "Nieuwe versie klaar" te controleren.'],
   [47, '2026-12-02', 'Team toont wanneer iemand echt laatst actief was; melding "Nieuwe versie" verschijnt vanzelf en de app werkt zichzelf bij.'],
   [46, '2026-12-01', 'Mail koppelen aan een inkoop die al een bon heeft vervangt die bon niet meer (tenzij je dat kiest).'],
   [45, '2026-12-01', 'Pdf-bonnen worden echt getoond in de app (geen download meer); bonnen uit e-mails als nette bon met "Opslaan als pdf".'],
