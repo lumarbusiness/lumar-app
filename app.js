@@ -2268,12 +2268,14 @@ function settingsTeam() {
   const body = !team ? '<p class="muted">Team laden…</p>' : rows.map(m => {
     const me = m.user_id === store.user?.id, online = me || store.online?.has(m.user_id);
     const share = isPartner(m.display_name) ? n(s.profit_shares?.[m.display_name] ?? 100 / ps.length) : null;
+    // laatst actief = meest recente moment op een van zijn/haar apparaten (of de laatste keer inloggen)
+    const lastActive = [m.last_sign_in_at, ...(devices || []).filter(d => d.user_id === m.user_id).map(d => d.last_seen)].filter(Boolean).sort().pop();
     return `<div class="member">
       <span class="avatar">${esc((m.display_name || '?')[0].toUpperCase())}<i class="dot ${online ? 'on' : ''}"></i></span>
       <div class="member-main"><b>${esc(m.display_name)}</b>${me ? ' <span class="badge">jij</span>' : ''}
         <div class="muted small">${esc(m.email || '')}</div></div>
       <div class="member-meta"><span class="badge ${share !== null ? '' : 'plain'}">${share !== null ? `Vennoot · ${share}%` : 'Lid'}</span>
-        <div class="muted small">${online ? '<span class="online-txt">● Nu online</span>' : 'Laatst ingelogd: ' + ago(m.last_sign_in_at)}</div></div>
+        <div class="muted small">${online ? '<span class="online-txt">● Nu online</span>' : 'Laatst actief: ' + ago(lastActive)}</div></div>
     </div>`;
   }).join('');
   return `<section class="card"><div class="card-head"><h2>Team</h2><span class="muted small">${rows.length} ${rows.length === 1 ? 'lid' : 'leden'}</span></div>
@@ -2302,11 +2304,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 46;
-const APP_BUILD = '2026-12-01';
+const APP_VERSION = 47;
+const APP_BUILD = '2026-12-02';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [47, '2026-12-02', 'Team toont wanneer iemand echt laatst actief was; melding "Nieuwe versie" verschijnt vanzelf en de app werkt zichzelf bij.'],
   [46, '2026-12-01', 'Mail koppelen aan een inkoop die al een bon heeft vervangt die bon niet meer (tenzij je dat kiest).'],
   [45, '2026-12-01', 'Pdf-bonnen worden echt getoond in de app (geen download meer); bonnen uit e-mails als nette bon met "Opslaan als pdf".'],
   [44, '2026-12-01', 'Bonnen bekijken in de app, bankmutaties openen, mail filteren op afzender en in één keer negeren, mooiere keuzelijsten, OneDrive-mappen verbergen.'],
@@ -2325,8 +2328,31 @@ async function checkVersion() {
     const txt = await fetch(`sw.js?t=${Date.now()}`, { cache: 'no-store' }).then(r => r.text());
     latestVersion = +(txt.match(/lumar-v(\d+)/) || [])[1] || null;
   } catch { latestVersion = null; }
+  updateBanner();
   if (route.mod === 'instellingen') render();
+  return latestVersion && latestVersion > APP_VERSION;
 }
+// Melding bovenin als er een nieuwe versie klaarstaat
+function updateBanner() {
+  let el = document.getElementById('updBar');
+  const nieuw = latestVersion && latestVersion > APP_VERSION;
+  if (!nieuw) { el?.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'updBar'; el.className = 'upd-bar'; document.body.appendChild(el); }
+  el.innerHTML = `<span>✨ Nieuwe versie klaar (v${latestVersion})</span><button class="btn small primary" data-action="app-update">Vernieuwen</button>`;
+}
+// Opnieuw controleren: bij terugkomen in de app en elk kwartier. Was de app langer weg en is er niets open, dan direct bijwerken.
+let hiddenAt = 0, lastCheck = 0;
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  store.touchDevice?.();
+  if (Date.now() - lastCheck < 30e3) return;
+  lastCheck = Date.now();
+  const nieuw = await checkVersion();
+  const busy = document.querySelector('dialog[open]') || document.activeElement?.matches?.('input, textarea, select');
+  if (nieuw && hiddenAt && Date.now() - hiddenAt > 60e3 && !busy) updateApp();
+});
+setInterval(() => { if (!document.hidden) { lastCheck = Date.now(); checkVersion(); } }, 15 * 60e3);
+setTimeout(() => { lastCheck = Date.now(); checkVersion(); }, 4000);
 function settingsVersion() {
   if (!versionChecked) checkVersion();
   const nieuw = latestVersion && latestVersion > APP_VERSION;
@@ -2336,8 +2362,11 @@ function settingsVersion() {
     <p class="muted small">${nieuw ? `<span class="bad">Er staat een nieuwere versie klaar (v${latestVersion}).</span> Tik op Bijwerken.` : latestVersion ? '✓ Je hebt de nieuwste versie.' : 'Controleren op updates…'}</p></section>`;
 }
 async function updateApp() {
-  try { const regs = await navigator.serviceWorker?.getRegistrations(); for (const r of regs || []) await r.update(); } catch {}
+  const bar = document.getElementById('updBar'); if (bar) bar.innerHTML = '<span>Bijwerken…</span>';
+  try { const regs = await navigator.serviceWorker?.getRegistrations(); for (const r of regs || []) { await r.update(); r.waiting?.postMessage?.('skip'); } } catch {}
   try { for (const k of await caches.keys()) await caches.delete(k); } catch {}
+  // nieuwe app-bestanden alvast zonder cache ophalen, dan herladen
+  try { await Promise.all(['app.js', 'store.js', 'logic.js', 'styles.css', 'index.html'].map(f => fetch(`${f}?v=${Date.now()}`, { cache: 'reload' }))); } catch {}
   location.reload();
 }
 

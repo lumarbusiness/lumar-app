@@ -59,6 +59,7 @@ function demoStore() {
       return path;
     },
     async fileUrl(path) { return files()[path] || null; },
+    async touchDevice() {},
     async fileBlob(path) { const u = files()[path]; return u ? (await fetch(u)).blob() : null; },
     async uploadTo(bucket, blob, folder) { return this.upload(blob, folder); },
     publicUrl(bucket, path) { return files()[path] || ''; },
@@ -220,6 +221,8 @@ async function cloudStore(config, onRemoteChange) {
       return data.signedUrl;
     },
     async removeFrom(bucket, paths) { if (paths.length) check(await sb.storage.from(bucket).remove(paths)); },
+    // 'Laatst actief' van dit apparaat bijwerken (bij terugkomen in de app); nooit uitloggen bij een fout
+    async touchDevice() { try { await sb.rpc('claim_device', { p_secret: deviceKey(), p_name: deviceName() }); } catch { /* stil */ } },
     // Bestand zelf ophalen (voor tonen in de app: geen download, geen beveiligingsblokkade van de browser)
     async fileBlob(path) {
       if (!path) return null;
