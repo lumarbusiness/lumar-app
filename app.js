@@ -2304,7 +2304,7 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 48;
+const APP_VERSION = 49;
 const APP_BUILD = '2026-12-02';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)

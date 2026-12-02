@@ -839,3 +839,8 @@ tr:hover .od-eye, tr.od-hid .od-eye { opacity: 1; }
 .upd-bar { position: fixed; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top) + 10px); z-index: 1000; display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; border-radius: 99px; background: var(--ink); color: #f4efe4; box-shadow: 0 10px 30px rgba(0,0,0,.25); font-size: 14px; white-space: nowrap; }
 .upd-bar .btn.primary { background: var(--gold, #c4a46b); color: #1a1814; border-color: transparent; }
 @media (max-width: 860px) { .upd-bar { top: auto; bottom: calc(76px + env(safe-area-inset-bottom)); } }
+/* Startpagina: titel en inhoud op dezelfde plek als de andere pagina's, over de volle breedte */
+.launch { max-width: 1240px; margin-left: auto; margin-right: auto; width: auto; }
+.tiles { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+@media (min-width: 1100px) { .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } .tile { min-height: 0; } }
+@media (max-width: 860px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
