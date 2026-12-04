@@ -873,3 +873,7 @@ tr:hover .od-eye, tr.od-hid .od-eye { opacity: 1; }
 .mail-thread li b { overflow-wrap: anywhere; }
 .mail-thread li small { color: var(--muted); }
 .mail-thread li p { margin: 4px 0 0; color: var(--ink-2); }
+.mail-from .btn { margin-left: auto; }
+.mail-preview { width: min(720px, 100%); }
+.mail-preview iframe { width: 100%; height: min(78vh, 900px); border: 0; border-radius: 12px; background: #e9e4d8; }
+.mail-preview iframe { display: block; margin: 0 auto; max-width: 680px; }

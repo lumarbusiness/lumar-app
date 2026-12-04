@@ -42,7 +42,7 @@ Deno.serve(async req => {
     if (body.outbox) {
       const { data: rows, error } = await db.from('items').select('id, data, created_at').eq('module', 'outmail').in('data->>status', ['queued', 'sending']).order('created_at').limit(40);
       if (error) throw error;
-      const now = Date.now(), mails: { id: string; to: string; subject: string; body: string }[] = [];
+      const now = Date.now(), mails: { id: string; to: string; subject: string; body: string; html: string | null }[] = [];
       for (const r of rows || []) {
         const d = r.data as any;
         // 'sending' die al 10 minuten hangt (script afgebroken) opnieuw proberen
@@ -50,7 +50,7 @@ Deno.serve(async req => {
         if (mails.length >= 10) break;
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(d.to || ''))) { await db.from('items').update({ data: { ...d, status: 'failed', error: 'Ongeldig e-mailadres' } }).eq('id', r.id); continue; }
         await db.from('items').update({ data: { ...d, status: 'sending', sending_at: new Date().toISOString(), tries: Number(d.tries || 0) + 1 } }).eq('id', r.id);
-        mails.push({ id: r.id, to: String(d.to).trim(), subject: String(d.subject || '').slice(0, 250), body: String(d.body || '').slice(0, 20000) });
+        mails.push({ id: r.id, to: String(d.to).trim(), subject: String(d.subject || '').slice(0, 250), body: String(d.body || '').slice(0, 20000), html: d.html ? String(d.html).slice(0, 300000) : null });
       }
       return json({ mails });
     }

@@ -1732,11 +1732,50 @@ function webForm(id) {
   });
 }
 
-// Mail vanuit de app: komt in de wachtrij en wordt via het Gmail-script verstuurd vanaf info.lumarbusiness@gmail.com
+// ───── Mail vanuit de app ─────
+// Komt in de wachtrij en wordt via het Gmail-script verstuurd vanaf info.lumarbusiness@gmail.com, in de LUMAR-huisstijl.
 const MAIL_FROM = 'info.lumarbusiness@gmail.com';
+const MAIL_CFG = { payDays: 3, holdDays: 2, shipTo: 'Terwiel 10, 1906EW Limmen', instagram: 'https://www.instagram.com/lumar.watches/', vinted: 'https://www.vinted.nl/member/287831145' };
 const outbox = () => (S().items || []).filter(i => i.module === 'outmail').map(i => ({ ...i.data, id: i.id, created_at: i.created_at }));
-const gmailCanSend = () => n(S().settings.gmail_script?.v) >= 2;
+const gmailVersion = () => n(S().settings.gmail_script?.v);
+const gmailCanSend = () => gmailVersion() >= 2;
 const OUT_STATUS = { queued: ['In wachtrij', 'warn'], sending: ['Wordt verstuurd', 'warn'], sent: ['Verstuurd', 'ps-posted'], failed: ['Mislukt', 'late'] };
+const webPhotoUrl = p => p ? (/^https?:/.test(p) ? p : `${config.SUPABASE_URL}/storage/v1/object/public/web-photos/${String(p).split('/').map(encodeURIComponent).join('/')}`) : null;
+const mailDate = (days, en) => { const d = new Date(); d.setDate(d.getDate() + days); return d.toLocaleDateString(en ? 'en-GB' : 'nl-NL', { day: 'numeric', month: 'long' }); };
+
+// Bouwt de HTML-mail (tabellen + inline stijlen, werkt in Gmail, Apple Mail en Outlook)
+function mailHtml(m, text) {
+  const e = esc, serif = "Georgia,'Times New Roman',serif", sans = "-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+  const gold = m.muted ? '#a89c84' : '#d8b46a', en = m.en;
+  const paras = String(text || '').trim().split(/\n\s*\n/).map(p => `<p style="margin:0 0 16px;font:16px/1.6 ${sans};color:#3b372f">${e(p.trim()).replace(/\n/g, '<br>').replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" style="color:#8a6a33">$1</a>')}</p>`).join('');
+  const row = (html, pad = '0 32px') => `<tr><td style="padding:${pad}">${html}</td></tr>`;
+  const hero = `<tr><td style="background:#0c0b09;padding:6px 32px 36px;border-bottom:3px solid ${m.muted ? '#4a463e' : '#d8b46a'}">
+    <div style="font:600 11px/1.4 ${sans};letter-spacing:.22em;text-transform:uppercase;color:${gold}">${e(m.eyebrow || '')}</div>
+    <div style="font:30px/1.15 ${serif};color:#fbf3df;margin-top:8px">${e(m.title || '')}</div>
+    ${m.amount ? `<div style="margin-top:14px"><span style="font:60px/1 ${serif};color:${m.muted ? '#8d846f' : '#d8b46a'}">${e(String(m.amount).replace(/[,.]00$/, ''))}</span>${m.strike ? `<span style="font:18px ${sans};color:#8d846f;text-decoration:line-through;margin-left:12px">${e(m.strike)}</span>` : ''}</div>` : ''}
+    ${m.sub ? `<div style="font:13px/1.5 ${sans};color:#a89c84;margin-top:10px">${e(m.sub)}</div>` : ''}</td></tr>`;
+  const photo = m.photo ? row(`<img src="${e(m.photo)}" alt="${e(m.title || '')}" width="536" style="display:block;width:100%;max-width:536px;height:auto;border-radius:14px">`, '28px 32px 0') : '';
+  const button = m.button ? `<a href="${e(m.button.url)}" style="display:inline-block;background:#14130f;color:#fbf3df;text-decoration:none;font:600 15px ${sans};padding:15px 26px;border-radius:999px">${e(m.button.label)} <span style="color:#d8b46a">&rarr;</span></a>` : '';
+  const note = m.note ? `<p style="margin:14px 0 0;font:13.5px/1.5 ${sans};color:#6f685c">${e(m.note)}</p>` : '';
+  const table = m.rows?.length ? row(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e9e1cf;border-radius:14px;border-collapse:separate">${m.rows.map(([a, b], i) => `<tr><td style="padding:12px 16px;font:14px ${sans};color:#6f685c;${i < m.rows.length - 1 ? 'border-bottom:1px solid #f0eadc;' : ''}">${e(a)}</td><td align="right" style="padding:12px 16px;font:600 14px ${sans};color:#14130f;${i < m.rows.length - 1 ? 'border-bottom:1px solid #f0eadc;' : ''}">${e(b)}</td></tr>`).join('')}</table>`, '24px 32px 0') : '';
+  const steps = m.steps ? row(`<div style="font:700 11px ${sans};letter-spacing:.22em;text-transform:uppercase;color:#8a6a33;margin-bottom:12px">${e(m.steps.title)}</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${m.steps.items.map(([a, b], i) => `<td class="col" valign="top" width="${Math.floor(100 / m.steps.items.length)}%" style="padding:${i ? '0 0 0 6px' : '0 6px 0 0'}"><div style="background:#f5f0e4;border-radius:12px;padding:16px"><div style="font:26px/1 ${serif};color:#b98d45">${i + 1}</div><div style="font:600 14px/1.4 ${sans};color:#14130f;margin-top:8px">${e(a)}</div><div style="font:13px/1.45 ${sans};color:#6f685c;margin-top:4px">${e(b).replace(/\n/g, '<br>')}</div></div></td>`).join('')}</tr></table>`, '26px 32px 0') : '';
+  const sig = row(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #e9e1cf"><tr><td style="padding:22px 0"><div style="font:15px ${sans};color:#14130f">${en ? 'Kind regards,' : 'Groet,'}</div><div style="font:24px ${serif};letter-spacing:.12em;color:#14130f;margin-top:2px">LUMAR</div></td><td align="right" style="padding:22px 0"><div style="font:13px ${sans};color:#b98d45;letter-spacing:.1em">&#9733;&#9733;&#9733;&#9733;&#9733;</div><div style="font:12.5px ${sans};color:#3b372f;margin-top:4px">${en ? '75+ reviews on Vinted' : '75+ reviews op Vinted'}</div></td></tr></table>`, '28px 32px 0');
+  const link = (u, t) => `<a href="${u}" style="color:#d8b46a;text-decoration:none;margin-right:18px">${t}</a>`;
+  return `<!doctype html><html lang="${en ? 'en' : 'nl'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${e(m.subject || 'LUMAR Watches')}</title>
+<style>@media (max-width:620px){.wrap{padding:0!important}.card{border-radius:0!important}.col{display:block!important;width:100%!important;padding:0 0 10px!important}}</style></head>
+<body style="margin:0;padding:0;background:#e9e4d8">${m.preheader ? `<div style="display:none;max-height:0;overflow:hidden">${e(m.preheader)}</div>` : ''}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#e9e4d8"><tr><td class="wrap" align="center" style="padding:24px 12px">
+<table role="presentation" class="card" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background:#fffdf8;border-radius:18px;overflow:hidden">
+<tr><td style="background:#0c0b09;padding:24px 32px 18px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td><div style="font:24px/1 ${serif};letter-spacing:.3em;color:#fbf3df">LUMAR</div><div style="font:8.5px/1 ${sans};letter-spacing:.55em;color:#d8b46a;margin-top:6px">WATCHES</div></td>${m.ref ? `<td align="right"><span style="font:11px ${sans};letter-spacing:.08em;color:#a89c84;border:1px solid #3a352b;border-radius:999px;padding:6px 11px">${e(m.ref)}</span></td>` : ''}</tr></table></td></tr>
+${hero}${photo}
+${row(`${paras}${button}${note}`, '30px 32px 0')}
+${table}${steps}${m.after ? row(`<p style="margin:0;font:15px/1.6 ${sans};color:#3b372f">${m.after}</p>`, '22px 32px 0') : ''}${sig}
+<tr><td style="background:#0c0b09;padding:22px 32px;margin-top:22px"><div style="font:12.5px ${sans}">${link(SITE_URL, 'Website')}${link(MAIL_CFG.instagram, 'Instagram @lumar.watches')}${link(MAIL_CFG.vinted, 'Vinted')}</div><div style="font:11.5px/1.5 ${sans};color:#8d846f;margin-top:8px">${e(m.why || '')}</div></td></tr>
+</table></td></tr></table></body></html>`;
+}
+// Platte tekst (voor mailprogramma's zonder HTML) uit dezelfde inhoud
+const mailText = (m, text) => [String(text || '').trim(), m.button ? `${m.button.label}: ${m.button.url}` : '', (m.rows || []).map(([a, b]) => `${a}: ${b}`).join('\n'), m.steps ? `${m.steps.title}:\n${m.steps.items.map(([a, b], i) => `${i + 1}. ${a} – ${b}`).join('\n')}` : '', m.en ? 'Kind regards,\nLUMAR' : 'Groet,\nLUMAR'].filter(Boolean).join('\n\n');
+
 let outboxTimer = null;
 function watchOutbox() {
   if (outboxTimer) return;
@@ -1752,36 +1791,111 @@ function watchOutbox() {
     if (!now.some(m => ['queued', 'sending'].includes(m.status)) || tries > 24) { clearInterval(outboxTimer); outboxTimer = null; }
   }, 15000);
 }
-function composeMail({ to, subject, body, ref = null, title = 'Mail versturen', after }) {
-  openForm({
-    eyebrow: 'E-mail', title, submit: '✉ Versturen',
-    intro: `${gmailCanSend() ? '' : '<div class="banner warn">Het Gmail-script moet nog één keer worden bijgewerkt voordat de app kan mailen: <b>Instellingen → Koppelingen → Gmail → Nieuwe koppelcode</b>. Tot die tijd blijft deze mail in de wachtrij staan en gaat hij daarna vanzelf de deur uit.</div>'}`,
+function previewMail(html) {
+  const dlg = openDialog(`<div class="modal-body wide mail-preview"><header><div><div class="eyebrow">Voorbeeld</div><h2>Zo ziet de ontvanger het</h2></div><button type="button" class="x" data-close aria-label="Sluiten">×</button></header><iframe title="Voorbeeld van de mail" sandbox></iframe></div>`, 'detail');
+  $('iframe', dlg).srcdoc = html;
+}
+function composeMail({ to, subject, body, ref = null, title = 'Mail versturen', spec = null, after }) {
+  const banner = !gmailCanSend() ? '<div class="banner warn">Het Gmail-script moet nog worden bijgewerkt voordat de app kan mailen: <b>Instellingen → Koppelingen → Gmail → Nieuwe koppelcode</b>. Tot die tijd blijft deze mail in de wachtrij staan.</div>'
+    : spec && gmailVersion() < 3 ? '<div class="banner">Deze mail gaat nu nog als gewone tekst de deur uit. Werk het Gmail-script één keer bij (<b>Instellingen → Koppelingen → Gmail → Nieuwe koppelcode</b>) voor de LUMAR-opmaak.</div>' : '';
+  const { dlg, form: cform } = openForm({
+    eyebrow: 'E-mail', title, submit: '✉ Versturen', intro: banner,
     fields: [
-      { name: 'from', type: 'html', wide: true, html: `<div class="mail-from"><span>Van</span><b>LUMAR Watches &lt;${MAIL_FROM}&gt;</b></div>` },
+      { name: 'from', type: 'html', wide: true, html: `<div class="mail-from"><span>Van</span><b>LUMAR Watches &lt;${MAIL_FROM}&gt;</b>${spec ? '<button type="button" class="btn small" data-mprev>Voorbeeld bekijken</button>' : ''}</div>` },
       { name: 'to', label: 'Aan', type: 'email', value: to, required: true, wide: true },
       { name: 'subject', label: 'Onderwerp', value: subject, required: true, wide: true },
-      { name: 'body', label: 'Bericht', type: 'textarea', value: body, wide: true, rows: 14 },
+      { name: 'body', label: spec ? 'Tekst (de opmaak, bedragen en knoppen komen er vanzelf omheen)' : 'Bericht', type: 'textarea', value: body, wide: true, rows: spec ? 8 : 14 },
     ],
     onSubmit: async d => {
       const addr = String(d.to || '').trim();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(addr)) { toast('Vul een geldig e-mailadres in', 'bad'); return false; }
       if (!String(d.body || '').trim()) { toast('Het bericht is leeg', 'bad'); return false; }
-      if (/\[(?:datum|date|verzendadres|bedrag)[^\]]*\]/i.test(d.body)) { if (!await confirmDialog('Er staat nog een [invulveld] in de mail', 'Er staat nog tekst tussen [vierkante haken] die je waarschijnlijk wilde aanpassen. Toch versturen?', 'Toch versturen')) return false; }
-      await saveItem('outmail', null, { to: addr, subject: d.subject, body: d.body, ref, status: 'queued', by: store.user.name });
+      if (/\[[^\]]{2,60}\]/.test(d.body)) { if (!await confirmDialog('Er staat nog een [invulveld] in de mail', 'Er staat nog tekst tussen [vierkante haken] die je waarschijnlijk wilde aanpassen. Toch versturen?', 'Toch versturen')) return false; }
+      const m = spec ? { ...spec, subject: d.subject } : null;
+      await saveItem('outmail', null, { to: addr, subject: d.subject, body: m ? mailText(m, d.body) : d.body, html: m ? mailHtml(m, d.body) : null, ref, status: 'queued', by: store.user.name });
       toast(gmailCanSend() ? 'Mail staat klaar: binnen een minuut verstuurd vanaf info.lumarbusiness@gmail.com' : 'Mail staat in de wachtrij (Gmail-script nog bijwerken)');
       if (after) await after(d);
       watchOutbox(); render();
     },
   });
+  dlg.querySelector('[data-mprev]')?.addEventListener('click', () => previewMail(mailHtml({ ...spec, subject: cform.querySelector('[name=subject]').value }, cform.querySelector('[name=body]').value)));
 }
 // Mails die bij een referentie horen: wat wij stuurden + reacties die binnenkwamen
 function mailThread(ref) {
   if (!ref) return '';
-  const outs = outbox().filter(m => m.ref === ref).map(m => ({ date: m.sent_at || m.created_at, dir: 'out', subject: m.subject, who: m.to, status: m.status, error: m.error }));
+  const outs = outbox().filter(m => m.ref === ref).map(m => ({ id: m.id, date: m.sent_at || m.created_at, dir: 'out', subject: m.subject, who: m.to, status: m.status, error: m.error, html: !!m.html }));
   const ins = items('mail').filter(m => String(m.subject || '').toUpperCase().includes(ref)).map(m => ({ date: m.date, dir: 'in', subject: m.subject, who: mailSender(m.from), snippet: cleanMail(m.snippet, true).slice(0, 160) }));
   const all = [...outs, ...ins].sort((a, b) => String(b.date).localeCompare(String(a.date)));
   if (!all.length) return '';
-  return `<h3>Mails</h3><ul class="mail-thread">${all.map(m => `<li class="${m.dir}"><div><b>${m.dir === 'out' ? '↗ Verstuurd' : '↙ Ontvangen'} · ${esc(m.subject || '')}</b><small>${m.dir === 'out' ? 'aan' : 'van'} ${esc(m.who || '')} · ${fdt(m.date)}${m.error ? ` · ${esc(m.error)}` : ''}</small>${m.snippet ? `<p>${esc(m.snippet)}</p>` : ''}</div>${m.dir === 'out' ? `<span class="chip ${OUT_STATUS[m.status]?.[1] || ''}">${OUT_STATUS[m.status]?.[0] || esc(m.status)}</span>` : ''}</li>`).join('')}</ul>${ins.length ? '' : '<p class="muted small">Reacties op deze mails komen hier vanzelf bij (via Gmail, binnen 15 minuten).</p>'}`;
+  return `<h3>Mails</h3><ul class="mail-thread">${all.map(m => `<li class="${m.dir}"><div><b>${m.dir === 'out' ? '↗ Verstuurd' : '↙ Ontvangen'} · ${esc(m.subject || '')}</b><small>${m.dir === 'out' ? 'aan' : 'van'} ${esc(m.who || '')} · ${fdt(m.date)}${m.error ? ` · ${esc(m.error)}` : ''}</small>${m.snippet ? `<p>${esc(m.snippet)}</p>` : ''}${m.html ? `<button type="button" class="link" data-outview="${m.id}">Bekijk mail</button>` : ''}</div>${m.dir === 'out' ? `<span class="chip ${OUT_STATUS[m.status]?.[1] || ''}">${OUT_STATUS[m.status]?.[0] || esc(m.status)}</span>` : ''}</li>`).join('')}</ul>${ins.length ? '' : '<p class="muted small">Reacties op deze mails komen hier vanzelf bij (via Gmail, binnen 15 minuten).</p>'}`;
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-outview]'); if (!b) return; const m = outbox().find(x => x.id === b.dataset.outview); if (m?.html) previewMail(m.html); });
+
+// ───── De mails zelf (NL/EN). body = de tekst die je in het mailvenster kunt aanpassen; spec = de opmaak eromheen.
+function offerMail(o, kind, amount = o.offer_amount) {
+  const en = o.lang === 'en', first = String(o.name || '').split(' ')[0] || (en ? 'there' : ''), trade = o.tradein_watch_id && watchById(o.tradein_watch_id);
+  const w = `${o.brand} ${o.model}`.trim(), amt = amount ? euro(amount) : (en ? '[amount]' : '[bedrag]'), status = `${SITE_URL}#status`;
+  const why = en ? 'You receive this email because you offered a watch on our website.' : 'Je krijgt deze mail omdat je via onze website een horloge hebt aangeboden.';
+  const base = { en, ref: o.ref, title: w, why };
+  const hi = en ? `Hi ${first},` : `Hoi ${first},`;
+  const T = {
+    offer: { subject: en ? `Our offer for your ${w} (${o.ref})` : `Ons bod op je ${w} (${o.ref})`,
+      body: `${hi}\n\n${en ? `Thank you for offering your ${o.brand}. We have looked at your photos and current market prices. This is our offer.` : `Bedankt voor het aanbieden van je ${o.brand}. We hebben je foto's bekeken en de huidige marktprijzen erbij gepakt. Dit is ons bod.`}${trade ? `\n\n${en ? `We will deduct this amount from the price of the ${wname(trade)}.` : `Dit bedrag verrekenen we met de prijs van de ${wname(trade)}.`}` : ''}`,
+      spec: { ...base, eyebrow: en ? 'Our offer for your watch' : 'Ons bod op je horloge', amount: amt, sub: en ? `No obligation · valid until ${mailDate(7, en)}` : `Vrijblijvend · geldig t/m ${mailDate(7, en)}`, preheader: en ? `We offer ${amt} for your ${w}` : `We bieden ${amt} voor je ${w}`,
+        button: { label: en ? 'View and accept your offer' : 'Bekijk en accepteer je bod', url: status }, note: en ? 'Rather discuss it first? Simply reply to this email.' : 'Liever eerst even overleggen? Reageer gewoon op deze mail.',
+        rows: [[en ? 'Watch' : 'Horloge', w], [en ? 'Reference' : 'Referentie', o.ref], [en ? 'Our offer' : 'Ons bod', amt], [en ? 'Valid until' : 'Geldig tot', mailDate(7, en)]],
+        steps: { title: en ? 'How it works' : 'Zo werkt het', items: en
+          ? [['Accept online', 'With one click, or let us know by email.'], ['Ship or pick-up', 'We send you instructions or plan an appointment.'], ['Paid quickly', `After inspection the amount is in your account within ${MAIL_CFG.payDays} working days.`]]
+          : [['Accepteer online', 'Met één klik, of laat het ons weten per mail.'], ['Opsturen of ophalen', 'Wij sturen je de instructies of plannen een afspraak.'], ['Snel betaald', `Na controle staat het bedrag binnen ${MAIL_CFG.payDays} werkdagen op je rekening.`]] } } },
+    declined: { subject: en ? `Your ${w} (${o.ref})` : `Je ${w} (${o.ref})`,
+      body: `${hi}\n\n${en ? `Thank you for offering your ${o.brand}. We had a good look, but unfortunately we won't make an offer this time.\n\nThat says nothing about your watch: it just doesn't fit our collection right now. Good luck with the sale!` : `Bedankt voor het aanbieden van je ${o.brand}. We hebben er goed naar gekeken, maar doen deze keer helaas geen bod.\n\nDat zegt niets over je horloge: het past nu gewoon niet in onze collectie. Veel succes met de verkoop!`}`,
+      spec: { ...base, muted: true, eyebrow: en ? 'About your offer' : 'Over je aanbieding', button: { label: en ? 'View our collection' : 'Bekijk onze collectie', url: SITE_URL } } },
+    accepted: { subject: en ? `Next steps for your ${w} (${o.ref})` : `Zo gaan we verder met je ${w} (${o.ref})`,
+      body: `${hi}\n\n${en ? 'Great that you accept our offer. Below you can see exactly how we proceed.' : 'Fijn dat je akkoord gaat met ons bod. Hieronder staat precies hoe we verdergaan.'}`,
+      spec: { ...base, eyebrow: en ? 'Agreed · next steps' : 'Akkoord · zo gaan we verder', amount: amt, sub: en ? 'Thank you for your trust' : 'Bedankt voor je vertrouwen',
+        steps: { title: en ? 'Next steps' : 'Volgende stappen', items: en
+          ? [['Ship or pick-up', MAIL_CFG.shipTo], ['Inspection', 'We check that the watch matches your photos.'], ['Payment', `${amt} in your account within ${MAIL_CFG.payDays} working days.`]]
+          : [['Opsturen of ophalen', MAIL_CFG.shipTo], ['Controle', "We checken of het horloge overeenkomt met je foto's."], ['Betaling', `${amt} binnen ${MAIL_CFG.payDays} werkdagen op je rekening.`]] },
+        after: en ? 'Could you send us your <strong>IBAN</strong> and the <strong>account holder name</strong>? Simply reply to this email.' : 'Wil je ons je <strong>IBAN</strong> en de <strong>naam van de rekeninghouder</strong> sturen? Reageer gewoon op deze mail.' } },
+    paid: { subject: en ? `Payment for your ${w} (${o.ref})` : `Betaling voor je ${w} (${o.ref})`,
+      body: `${hi}\n\n${en ? `We received your ${o.brand} in good order and transferred ${amt} today. Depending on your bank, it will be in your account within 1 to 2 working days.\n\nThank you for the smooth deal. Have another watch lying around? You know where to find us.` : `We hebben je ${o.brand} in goede orde ontvangen en vandaag ${amt} overgemaakt. Afhankelijk van je bank staat het bedrag binnen 1 à 2 werkdagen op je rekening.\n\nBedankt voor de fijne afhandeling. Heb je nog een horloge liggen? Je weet ons te vinden.`}`,
+      spec: { ...base, eyebrow: en ? 'Paid' : 'Betaald', amount: amt, sub: en ? 'Transferred today' : 'Vandaag overgemaakt', button: { label: en ? 'Offer another watch' : 'Nog een horloge aanbieden', url: SITE_URL },
+        rows: [[en ? 'Watch' : 'Horloge', w], [en ? 'Reference' : 'Referentie', o.ref], [en ? 'Amount' : 'Bedrag', amt], [en ? 'Paid on' : 'Betaald op', mailDate(0, en)]] } },
+    free: { subject: en ? `Your ${w} (${o.ref})` : `Je ${w} (${o.ref})`, body: `${hi}\n\n`, spec: { ...base, eyebrow: en ? 'About your offer' : 'Over je aanbieding' } },
+  }[kind];
+  return { to: o.email, subject: T.subject, body: T.body, ref: o.ref, spec: T.spec };
+}
+function bidMail(b, kind) {
+  const en = b.lang === 'en', first = String(b.name || '').split(' ')[0], w = b.watch_id && watchById(b.watch_id);
+  const link = w?.web_slug ? `${SITE_URL}#horloge-${w.web_slug}` : SITE_URL, label = b.watch_label || (w ? wname(w) : '');
+  const photo = webPhotoUrl((w?.web_photos || [])[0]);
+  const why = en ? 'You receive this email because you made an offer or asked a question on our website.' : 'Je krijgt deze mail omdat je via onze website een bod deed of een vraag stelde.';
+  const hi = en ? `Hi ${first},` : `Hoi ${first},`, ask = b.asking_price ? euro(b.asking_price) : null;
+  const base = { en, ref: b.ref, title: label, photo, why };
+  const T = {
+    accepted: { subject: en ? `Your offer on the ${label} is accepted` : `Je bod op de ${label} is geaccepteerd`,
+      body: `${hi}\n\n${en ? `Good news: we accept your offer. We will keep the watch aside for you for ${MAIL_CFG.holdDays} working days.\n\nReply to this email and we'll send you the payment details and arrange how you receive it.` : `Goed nieuws: we gaan akkoord met je bod. We houden het horloge ${MAIL_CFG.holdDays} werkdagen voor je apart.\n\nReageer op deze mail, dan sturen we je de betaalgegevens en spreken we af hoe je hem ontvangt.`}`,
+      spec: { ...base, eyebrow: en ? 'Your offer is accepted' : 'Je bod is geaccepteerd', amount: euro(b.amount), strike: ask, sub: en ? `Reserved for you for ${MAIL_CFG.holdDays} working days` : `${MAIL_CFG.holdDays} werkdagen voor je gereserveerd`, button: { label: en ? 'View the watch' : 'Bekijk het horloge', url: link } } },
+    countered: { subject: en ? `Counter offer for the ${label}` : `Tegenbod voor de ${label}`,
+      body: `${hi}\n\n${en ? `Thank you for your offer. We can't go that low, but we're happy to meet you halfway: for ${euro(b.counter_amount || 0)} it's yours.\n\nLet us know if that works for you? You can also follow your offer with reference ${b.ref} on our website.` : `Bedankt voor je bod. Zo laag kunnen we helaas niet, maar we komen je graag tegemoet: voor ${euro(b.counter_amount || 0)} is hij van jou.\n\nLaat je weten of dat iets voor je is? Je kunt je bod ook volgen met referentie ${b.ref} op onze website.`}`,
+      spec: { ...base, eyebrow: en ? 'Our counter offer' : 'Ons tegenbod', amount: euro(b.counter_amount || 0), sub: en ? `Your offer: ${euro(b.amount)}${ask ? ` · asking price: ${ask}` : ''}` : `Jouw bod: ${euro(b.amount)}${ask ? ` · vraagprijs: ${ask}` : ''}`, button: { label: en ? 'View your offer' : 'Bekijk je bod', url: `${SITE_URL}#status` } } },
+    declined: { subject: en ? `Your offer on the ${label}` : `Je bod op de ${label}`,
+      body: `${hi}\n\n${en ? `Thank you for your offer on the ${label}. Unfortunately we can't accept it. Maybe there is something else for you in our collection.` : `Bedankt voor je bod op de ${label}. Helaas kunnen we het bod niet accepteren. Misschien zit er iets anders voor je tussen in onze collectie.`}`,
+      spec: { ...base, photo: null, muted: true, eyebrow: en ? 'About your offer' : 'Over je bod', amount: euro(b.amount), sub: ask ? (en ? `Asking price: ${ask}` : `Vraagprijs: ${ask}`) : null, button: { label: en ? 'View the collection' : 'Bekijk de collectie', url: SITE_URL } } },
+    interest: { subject: en ? `Your question about the ${label}` : `Je vraag over de ${label}`,
+      body: `${hi}\n\n${en ? `Thanks for your interest in the ${label}.` : `Bedankt voor je interesse in de ${label}.`}\n\n`,
+      spec: { ...base, eyebrow: en ? 'Your question' : 'Je vraag', button: { label: en ? 'View the watch' : 'Bekijk het horloge', url: link } } },
+  }[kind];
+  return { to: b.email, subject: `${T.subject} (${b.ref})`, body: T.body, ref: b.ref, spec: T.spec };
+}
+function alertMail(a, w) {
+  const en = a.lang === 'en', link = w?.web_slug ? `${SITE_URL}#horloge-${w.web_slug}` : SITE_URL, name = w ? wname(w) : `${a.brand} ${a.model || ''}`.trim();
+  const price = w ? (w.web_price ?? w.estimated_value) : null, want = `${a.brand} ${a.model || ''}`.trim();
+  return { to: a.email, ref: null, subject: en ? `Found: ${name}` : `Gevonden: ${name}`,
+    body: en ? `Hi,\n\nYou asked us to look out for a ${want}. We just got one in that matches what you were looking for.` : `Hoi,\n\nJe vroeg ons uit te kijken naar een ${want}. We hebben er net een binnen die precies past bij wat je zocht.`,
+    spec: { en, title: name, photo: webPhotoUrl((w?.web_photos || [])[0]), eyebrow: en ? 'Found for your search' : 'Gevonden voor je zoekopdracht', amount: price ? euro(price) : null, sub: en ? 'Just in · first come, first served' : 'Net binnen · wie het eerst komt',
+      button: { label: en ? 'View the watch' : 'Bekijk het horloge', url: link }, note: en ? 'Interested? Be quick, or reply to this email to reserve it.' : 'Interessant? Wees er snel bij, of reageer op deze mail om hem te reserveren.',
+      why: en ? 'You receive this email because you created a search alert on our website. Reply "stop" if you no longer want these alerts.' : 'Je krijgt deze mail omdat je op onze website een zoekopdracht hebt aangemaakt. Antwoord "stop" als je geen meldingen meer wilt.' } };
 }
 
 const WEB_FLOW = ['received', 'reviewing', 'offer_sent', 'accepted', 'paid'];
@@ -1789,24 +1903,6 @@ function webStepper(status) {
   const fl = status === 'declined' ? ['received', 'reviewing', 'declined'] : WEB_FLOW, idx = fl.indexOf(status);
   return `<ol class="wstep">${fl.map((k, i) => `<li class="${i < idx ? 'past' : i === idx ? 'now' : ''}${k === 'declined' ? ' decl' : ''}"><button type="button" data-wstep="${k}" title="Status op ${webStatus(k)} zetten"><i></i><span>${k === 'received' ? 'Ontvangen' : webStatus(k)}</span></button></li>`).join('')}</ol>`;
 }
-function offerMail(o, kind, amount = o.offer_amount) {
-  const en = o.lang === 'en', first = String(o.name || '').split(' ')[0], trade = o.tradein_watch_id && watchById(o.tradein_watch_id);
-  const sig = en ? `Kind regards,\n${store.user.name}\nLUMAR Watches` : `Groet,\n${store.user.name}\nLUMAR Watches`;
-  const status = `${SITE_URL}#status`, amt = amount ? euro(amount) : (en ? '[amount]' : '[bedrag]'), w = `${o.brand} ${o.model}`;
-  const T = {
-    offer: en ? [`Our offer for your ${w} (${o.ref})`, `Hi ${first},\n\nThank you for offering your ${w}. Based on your photos and current market prices, we would like to offer ${amt}.${trade ? `\nWe will deduct this amount from the price of the ${wname(trade)}.` : ''}\n\nThis offer is without obligation and valid for 7 days. You can accept or decline it on our website with reference ${o.ref} and your email address:\n${status}\n\nOr simply reply to this email.\n\n${sig}`]
-      : [`Ons bod op je ${w} (${o.ref})`, `Hoi ${first},\n\nBedankt voor het aanbieden van je ${w}. Op basis van je foto's en de huidige marktprijzen bieden we je ${amt}.${trade ? `\nDit bedrag verrekenen we met de prijs van de ${wname(trade)}.` : ''}\n\nDit bod is vrijblijvend en 7 dagen geldig. Je kunt het op onze website accepteren of afwijzen met referentie ${o.ref} en je e-mailadres:\n${status}\n\nOf reageer gewoon op deze mail.\n\n${sig}`],
-    accepted: en ? [`Next steps for your ${w} (${o.ref})`, `Hi ${first},\n\nGreat that you accept our offer of ${amt}. This is how we proceed:\n\n1. [shipping address or pick-up appointment]\n2. As soon as the watch has arrived and matches the photos, we pay ${amt} within [number] working days.\n\nPlease send us the IBAN and account holder name for the payment.\n\n${sig}`]
-      : [`Zo gaan we verder met je ${w} (${o.ref})`, `Hoi ${first},\n\nFijn dat je akkoord gaat met ons bod van ${amt}. Zo gaan we verder:\n\n1. [verzendadres of afspraak om op te halen]\n2. Zodra het horloge binnen is en overeenkomt met de foto's, betalen we ${amt} binnen [aantal] werkdagen.\n\nWil je ons je IBAN en de naam van de rekeninghouder sturen voor de betaling?\n\n${sig}`],
-    declined: en ? [`Your ${w} (${o.ref})`, `Hi ${first},\n\nThank you for offering your ${w}. After reviewing it, we unfortunately won't make an offer this time.\n\nGood luck with the sale!\n\n${sig}`]
-      : [`Je ${w} (${o.ref})`, `Hoi ${first},\n\nBedankt voor het aanbieden van je ${w}. We hebben er goed naar gekeken, maar doen deze keer helaas geen bod.\n\nVeel succes met de verkoop!\n\n${sig}`],
-    paid: en ? [`Payment for your ${w} (${o.ref})`, `Hi ${first},\n\nWe have received your ${w} and transferred ${amt} today. Thank you for the smooth deal!\n\n${sig}`]
-      : [`Betaling voor je ${w} (${o.ref})`, `Hoi ${first},\n\nWe hebben je ${w} ontvangen en vandaag ${amt} overgemaakt. Bedankt voor de fijne afhandeling!\n\n${sig}`],
-    free: en ? [`Your ${w} (${o.ref})`, `Hi ${first},\n\n\n\n${sig}`] : [`Je ${w} (${o.ref})`, `Hoi ${first},\n\n\n\n${sig}`],
-  }[kind];
-  return { to: o.email, subject: T[0], body: T[1], ref: o.ref };
-}
-
 async function offerDetail(id) {
   let o = S().web_submissions.find(x => x.id === id); if (!o) return;
   // Geopend door jullie = in beoordeling (zichtbaar voor de verkoper op de statuspagina)
@@ -1879,21 +1975,6 @@ async function offerDetail(id) {
 
 const BID_STATUS = [['received', 'Nieuw'], ['accepted', 'Geaccepteerd'], ['countered', 'Tegenbod'], ['declined', 'Afgewezen'], ['sold', 'Verkocht'], ['expired', 'Verlopen']];
 const bidStatus = s => (BID_STATUS.find(x => x[0] === s) || [s, s])[1];
-function bidMail(b, kind) {
-  const en = b.lang === 'en', first = b.name.split(' ')[0], w = b.watch_id && watchById(b.watch_id);
-  const link = w?.web_slug ? `${SITE_URL}#horloge-${w.web_slug}` : SITE_URL;
-  const T = {
-    accepted: en ? [`Your offer on the ${b.watch_label} is accepted`, `Hi ${first},\n\nGood news: we accept your offer of ${euro(b.amount)} for the ${b.watch_label}.\n\nWe will reserve the watch for you until ${'[date]'}. Reply to this email and we'll send you the payment details.\n\n${link}\n\nKind regards,\n${store.user.name} – LUMAR Watches`]
-      : [`Je bod op de ${b.watch_label} is geaccepteerd`, `Hoi ${first},\n\nGoed nieuws: we gaan akkoord met je bod van ${euro(b.amount)} op de ${b.watch_label}.\n\nWe reserveren het horloge voor je tot ${'[datum]'}. Reageer op deze mail, dan sturen we je de betaalgegevens.\n\n${link}\n\nGroet,\n${store.user.name} – LUMAR Watches`],
-    countered: en ? [`Counter offer for the ${b.watch_label}`, `Hi ${first},\n\nThank you for your offer of ${euro(b.amount)} for the ${b.watch_label}. We can't go that low, but we can offer it to you for ${euro(b.counter_amount || 0)}.\n\nLet us know if that works for you. You can also follow your offer with reference ${b.ref} on our website.\n\nKind regards,\n${store.user.name} – LUMAR Watches`]
-      : [`Tegenbod voor de ${b.watch_label}`, `Hoi ${first},\n\nBedankt voor je bod van ${euro(b.amount)} op de ${b.watch_label}. Zo laag kunnen we helaas niet, maar we kunnen hem je aanbieden voor ${euro(b.counter_amount || 0)}.\n\nLaat je weten of dat iets voor je is? Je kunt je bod ook volgen met referentie ${b.ref} op onze website.\n\nGroet,\n${store.user.name} – LUMAR Watches`],
-    declined: en ? [`Your offer on the ${b.watch_label}`, `Hi ${first},\n\nThank you for your offer of ${euro(b.amount)} for the ${b.watch_label}. Unfortunately we can't accept it this time.\n\nKind regards,\n${store.user.name} – LUMAR Watches`]
-      : [`Je bod op de ${b.watch_label}`, `Hoi ${first},\n\nBedankt voor je bod van ${euro(b.amount)} op de ${b.watch_label}. Helaas kunnen we het deze keer niet accepteren.\n\nGroet,\n${store.user.name} – LUMAR Watches`],
-    interest: en ? [`Your question about the ${b.watch_label}`, `Hi ${first},\n\nThanks for your interest in the ${b.watch_label}. \n\n${link}\n\nKind regards,\n${store.user.name} – LUMAR Watches`]
-      : [`Je vraag over de ${b.watch_label}`, `Hoi ${first},\n\nBedankt voor je interesse in de ${b.watch_label}. \n\n${link}\n\nGroet,\n${store.user.name} – LUMAR Watches`],
-  }[kind] || ['', ''];
-  return { to: b.email, subject: `${T[0]} (${b.ref})`, body: T[1], ref: b.ref };
-}
 function bidDetail(id) {
   const b = S().web_bids.find(x => x.id === id); if (!b) return;
   const w = b.watch_id && watchById(b.watch_id);
@@ -1961,14 +2042,6 @@ function bidDetail(id) {
 const alertMatches = a => S().watches.filter(w => ['in_stock', 'incoming'].includes(w.status) && String(w.brand).toLowerCase() === String(a.brand).toLowerCase()
   && (!a.model || `${w.model} ${w.reference || ''}`.toLowerCase().includes(String(a.model).toLowerCase().split(' ')[0]))
   && (!a.max_price || n(w.web_price ?? w.estimated_value) <= n(a.max_price) * 1.1));
-function alertMail(a, w) {
-  const en = a.lang === 'en', link = w?.web_slug ? `${SITE_URL}#horloge-${w.web_slug}` : SITE_URL;
-  const subj = en ? `Found: ${w ? wname(w) : a.brand}` : `Gevonden: ${w ? wname(w) : a.brand}`;
-  const body = en ? `Hi,\n\nYou asked us to look out for a ${a.brand} ${a.model || ''}. We just got ${w ? `a ${wname(w)}` : 'one in'}:\n${link}\n\nKind regards,\nLUMAR Watches\n\n(Reply "stop" to stop receiving these alerts.)`
-    : `Hoi,\n\nJe vroeg ons uit te kijken naar een ${a.brand} ${a.model || ''}. We hebben er net ${w ? `een ${wname(w)}` : 'een'} binnen:\n${link}\n\nGroet,\nLUMAR Watches\n\n(Antwoord "stop" als je geen meldingen meer wilt.)`;
-  return { to: a.email, subject: subj, body, ref: null };
-}
-
 // Marketing
 const POST_STATUS = [['idea', 'Idee'], ['prep', 'In voorbereiding'], ['planned', 'Ingepland'], ['posted', 'Gepost']];
 const CHANNELS = ['Instagram', 'TikTok', 'Facebook', 'Vinted', 'Marktplaats', 'Chrono24', 'Website', 'Overig'];
@@ -2420,11 +2493,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 52;
+const APP_VERSION = 53;
 const APP_BUILD = '2026-12-04';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [53, '2026-12-04', 'Alle mails vanuit de app in de nieuwe LUMAR-huisstijl (bod, afwijzing, vervolgstappen, betaling, biedingen, zoekopdrachten), met voorbeeld voor het versturen.'],
   [52, '2026-12-04', 'Nieuw app-logo: wijzerplaat met gefacetteerde gouden wijzers die samen de L vormen.'],
   [51, '2026-12-04', 'Mailen vanuit de app vanaf info.lumarbusiness@gmail.com (aanbiedingen, biedingen, zoekopdrachten); statusbalk bij aanbiedingen loopt automatisch mee en verkopers kunnen een bod online accepteren.'],
   [50, '2026-12-04', 'Bankmutaties die aan een Knab-transactie gekoppeld zijn, kun je niet meer per ongeluk verwijderen (label "Knab ✓"); via de mutatie kun je de koppeling losmaken.'],
@@ -2541,7 +2615,7 @@ function settingsIntegrations() {
     </div></section>`;
 }
 
-const GMAIL_SCRIPT = (secret) => `// LUMAR – mail uit Gmail naar de LUMAR-app (Documenten → Mail) en mails vanuit de app versturen (versie 2)
+const GMAIL_SCRIPT = (secret) => `// LUMAR – mail uit Gmail naar de LUMAR-app (Documenten → Mail) en mails vanuit de app versturen (versie 3)
 // Welke mails worden meegenomen stel je in de app in: Instellingen → Koppelingen.
 const LUMAR_URL = '${config.SUPABASE_URL}/functions/v1/lumar-gmail-inbox';
 const LUMAR_CODE = '${secret}';
@@ -2553,14 +2627,14 @@ function stuur(data) {
 
 // Mails die in de app op "Versturen" zijn gezet, verzenden vanaf dit Gmail-adres (elke minuut)
 function lumarOutbox() {
-  const r = stuur({ outbox: true, v: 2 });
+  const r = stuur({ outbox: true, v: 3 });
   if (r.getResponseCode() !== 200) { console.log(r.getContentText()); return; }
   const mails = JSON.parse(r.getContentText()).mails || [];
   if (!mails.length) return;
   const klaar = mails.map(m => {
     try {
       const html = m.body.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/(https?:\\/\\/[^\\s]+)/g, '<a href="$1">$1</a>').replace(/\\n/g, '<br>');
-      GmailApp.sendEmail(m.to, m.subject, m.body, { name: 'LUMAR Watches', htmlBody: '<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.5;color:#14130f">' + html + '</div>' });
+      GmailApp.sendEmail(m.to, m.subject, m.body, { name: 'LUMAR Watches', htmlBody: m.html || ('<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.5;color:#14130f">' + html + '</div>') });
       return { id: m.id, ok: true };
     } catch (e) { return { id: m.id, ok: false, error: String(e && e.message || e).slice(0, 300) }; }
   });
@@ -2569,7 +2643,7 @@ function lumarOutbox() {
 
 function lumarSync() {
   const props = PropertiesService.getScriptProperties();
-  const cfgRes = stuur({ config: true, v: 2 });
+  const cfgRes = stuur({ config: true, v: 3 });
   if (cfgRes.getResponseCode() !== 200) { console.log(cfgRes.getContentText()); return; }
   const cfg = JSON.parse(cfgRes.getContentText());
   const start = Date.now();
