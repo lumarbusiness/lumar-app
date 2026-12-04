@@ -2420,11 +2420,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 51;
+const APP_VERSION = 52;
 const APP_BUILD = '2026-12-04';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [52, '2026-12-04', 'Nieuw app-logo: wijzerplaat met gefacetteerde gouden wijzers die samen de L vormen.'],
   [51, '2026-12-04', 'Mailen vanuit de app vanaf info.lumarbusiness@gmail.com (aanbiedingen, biedingen, zoekopdrachten); statusbalk bij aanbiedingen loopt automatisch mee en verkopers kunnen een bod online accepteren.'],
   [50, '2026-12-04', 'Bankmutaties die aan een Knab-transactie gekoppeld zijn, kun je niet meer per ongeluk verwijderen (label "Knab ✓"); via de mutatie kun je de koppeling losmaken.'],
   [48, '2026-12-02', 'Testversie om de melding "Nieuwe versie klaar" te controleren.'],
