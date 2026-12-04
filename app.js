@@ -306,27 +306,29 @@ function bankEntryRef(e) {
 }
 function bankOpen(id) {
   const e = S().bank_entries.find(x => x.id === id); if (!e) return;
-  const manual = MANUAL_BANK_TYPES.includes(e.type) && !e.reference_id, ref = bankEntryRef(e);
   const tx = bankTxs().find(t => t.matched === `bank_entries:${id}`);
+  const own = MANUAL_BANK_TYPES.includes(e.type) && !e.reference_id, manual = own && !tx, ref = bankEntryRef(e);
   const row = (l, v) => v ? `<div class="kv"><span>${l}</span><b>${v}</b></div>` : '';
   const dlg = openDialog(`<div class="modal-body"><header><div><div class="eyebrow">Bankmutatie</div><h2>${signed(e.amount)}</h2></div><button type="button" class="x" data-close aria-label="Sluiten">×</button></header>
     <div class="kvs">${row('Datum', fdate(e.date))}${row('Omschrijving', esc(e.description))}${row('Soort', BANK_TYPES[e.type] || e.type)}${row('Vennoot', esc(e.partner || ''))}${row('Hoort bij', ref ? (ref.action || ref.go ? `<button class="link" ${ref.action ? `data-action="${ref.action}" data-id="${ref.id}"` : `data-go="${ref.go}"`}>${esc(ref.label)} ›</button>` : esc(ref.label)) : '')}${row('Knab-transactie', tx ? `${fdate(tx.date)} · ${esc(tx.counterparty || '')} · ${signed(tx.amount)}` : '')}</div>
-    ${manual ? '' : `<div class="banner">Deze mutatie is automatisch gemaakt bij ${ref ? esc(ref.label.toLowerCase()) : 'een inkoop, verkoop of uitgave'}. Daarom kun je hem hier niet los verwijderen of wijzigen: dan zou de bank niet meer kloppen met de boekhouding. Pas hem aan via ${ref ? 'de inkoop, verkoop of uitgave zelf' : 'de bijbehorende inkoop, verkoop of uitgave'}${ref?.action || ref?.go ? ' (klik hierboven bij "Hoort bij")' : ''}.</div>`}
-    <footer class="row-actions">${manual ? `<button type="button" class="btn ghost danger-text" data-bdel>Verwijderen</button><button type="button" class="btn" data-bedit>Bewerken</button>` : ''}<button type="button" class="btn primary" data-close>Sluiten</button></footer></div>`, 'detail');
+    ${own && tx ? `<div class="banner">Deze mutatie is gekoppeld aan een echte Knab-transactie. Daarom kun je hem niet verwijderen en liggen datum en bedrag vast; de omschrijving${e.type.startsWith('owner') ? ' en vennoot' : ''} kun je wel aanpassen. Klopt de koppeling niet? Kies <b>Koppeling losmaken</b>: dan komt de transactie weer bij <b>Te verwerken</b> en kun je de mutatie daarna verwijderen.</div>` : ''}
+    ${own ? '' : `<div class="banner">Deze mutatie is automatisch gemaakt bij ${ref ? esc(ref.label.toLowerCase()) : 'een inkoop, verkoop of uitgave'}. Daarom kun je hem hier niet los verwijderen of wijzigen: dan zou de bank niet meer kloppen met de boekhouding. Pas hem aan via ${ref ? 'de inkoop, verkoop of uitgave zelf' : 'de bijbehorende inkoop, verkoop of uitgave'}${ref?.action || ref?.go ? ' (klik hierboven bij "Hoort bij")' : ''}.</div>`}
+    <footer class="row-actions">${manual ? `<button type="button" class="btn ghost danger-text" data-bdel>Verwijderen</button>` : ''}${own && tx ? `<button type="button" class="btn ghost" data-bunlink>Koppeling losmaken</button>` : ''}${own ? `<button type="button" class="btn" data-bedit>Bewerken</button>` : ''}<button type="button" class="btn primary" data-close>Sluiten</button></footer></div>`, 'detail');
   dlg.addEventListener('click', async ev => {
     if (ev.target.closest('[data-action],[data-go]')) dlg.close();
+    if (ev.target.closest('[data-bunlink]')) { dlg.close(); if (await confirmDialog('Koppeling met Knab losmaken?', 'De Knab-transactie komt weer bij Te verwerken. De mutatie zelf blijft staan tot je hem verwijdert of opnieuw koppelt.', 'Losmaken')) { await setTx(tx.id, null); toast('Koppeling losgemaakt'); render(); } }
     if (ev.target.closest('[data-bdel]')) { dlg.close(); if (await confirmDialog('Mutatie verwijderen?', 'Deze bankmutatie wordt verwijderd.')) { await store.remove('bank_entries', id); render(); } }
     if (ev.target.closest('[data-bedit]')) {
       dlg.close();
       const out = n(e.amount) < 0;
       openForm({ eyebrow: 'Bankmutatie', title: 'Mutatie bewerken', submit: 'Opslaan',
         fields: [
-          { name: 'date', label: 'Datum', type: 'date', value: e.date, required: true },
-          { name: 'amount', label: `Bedrag (€) · ${out ? 'af' : 'bij'}`, type: 'money', value: Math.abs(n(e.amount)), required: true },
+          ...(tx ? [] : [{ name: 'date', label: 'Datum', type: 'date', value: e.date, required: true },
+          { name: 'amount', label: `Bedrag (€) · ${out ? 'af' : 'bij'}`, type: 'money', value: Math.abs(n(e.amount)), required: true }]),
           { name: 'description', label: 'Omschrijving', wide: true, value: e.description, required: true },
           ...(e.type.startsWith('owner') ? [{ name: 'partner', label: 'Vennoot', type: 'select', options: partners(), value: e.partner }] : []),
         ],
-        onSubmit: async d => { const amt = round2(Math.abs(n(d.amount))); if (!amt) { toast('Vul een bedrag in', 'bad'); return false; } await store.update('bank_entries', id, { date: d.date, amount: out ? -amt : amt, description: d.description, ...(d.partner ? { partner: d.partner } : {}) }); toast('Mutatie opgeslagen'); render(); },
+        onSubmit: async d => { const amt = tx ? Math.abs(n(e.amount)) : round2(Math.abs(n(d.amount))); if (!amt) { toast('Vul een bedrag in', 'bad'); return false; } await store.update('bank_entries', id, { date: tx ? e.date : d.date, amount: out ? -amt : amt, description: d.description, ...(d.partner ? { partner: d.partner } : {}) }); toast('Mutatie opgeslagen'); render(); },
       });
     }
   });
@@ -1241,6 +1243,7 @@ const pages = {
     const recv = pend.filter(p => p.direction === 'in').reduce((a, p) => a + p.amount, 0), pay = pend.filter(p => p.direction === 'out').reduce((a, p) => a + p.amount, 0);
     const entries = [...st.bank_entries].sort((a, b) => b.date.localeCompare(a.date) || String(b.created_at).localeCompare(String(a.created_at)));
     const manual = MANUAL_BANK_TYPES, owed = vatOwed(st);
+    const knabLinked = new Set(bankTxs().map(t => t.matched).filter(m => m?.startsWith('bank_entries:')).map(m => m.split(':')[1]));
     setTimeout(maybeAutoBankSync, 0);
     return head('Bank', 'Zakelijke rekening, bijgewerkt door elke betaalde inkoop, verkoop en uitgave.', '<button class="btn" data-action="balance">Saldo corrigeren</button><button class="btn primary" data-action="bank-entry">＋ Mutatie</button>') + `
       <section class="stats">${stat('Saldo', euro(bal))}${stat('Te ontvangen', `<span class="good">${euro(recv)}</span>`)}${stat('Te betalen', `<span class="bad">${euro(pay)}</span>`)}${stat('Verwacht saldo', euro(bal + recv - pay), vatOn(st.settings) ? `daarna nog btw af te dragen: ${euro(owed)}` : '')}</section>
@@ -1249,7 +1252,7 @@ const pages = {
         ${pend.length ? `<ul class="list">${pend.map(p => `<li><div><b>${esc(p.description)}</b><small>${p.direction === 'in' ? 'Te ontvangen' : 'Te betalen'} · ${fdate(p.date)}</small></div><span class="${p.direction === 'in' ? 'good' : 'bad'}">${p.direction === 'in' ? '+' : '−'}${euro(p.amount)}</span><button class="btn small" data-action="settle" data-id="${p.id}">Verwerken</button></li>`).join('')}</ul>` : empty('Niets openstaand.')}
       </section>
       <section class="card flush"><div class="card-head pad"><h2>Mutaties</h2></div>
-        ${entries.length ? `<table class="table"><thead><tr><th>Datum</th><th>Omschrijving</th><th>Soort</th><th class="r">Bedrag</th><th></th></tr></thead><tbody>${entries.map(e => `<tr data-action="bank-open" data-id="${e.id}" class="clickable"><td>${fdate(e.date)}</td><td>${esc(e.description)}</td><td><span class="chip">${BANK_TYPES[e.type] || e.type}</span></td><td class="r">${signed(e.amount)}</td><td class="r">${manual.includes(e.type) && !e.reference_id ? `<button class="x" data-action="delete-bank" data-id="${e.id}" title="Verwijderen">×</button>` : ''}</td></tr>`).join('')}</tbody></table>` : empty('Nog geen mutaties. Begin met de eerste storting van jullie startkapitaal.', '<button class="btn primary" data-action="bank-entry">＋ Storting</button>')}
+        ${entries.length ? `<table class="table"><thead><tr><th>Datum</th><th>Omschrijving</th><th>Soort</th><th class="r">Bedrag</th><th></th></tr></thead><tbody>${entries.map(e => `<tr data-action="bank-open" data-id="${e.id}" class="clickable"><td>${fdate(e.date)}</td><td>${esc(e.description)}</td><td><span class="chip">${BANK_TYPES[e.type] || e.type}</span></td><td class="r">${signed(e.amount)}</td><td class="r">${knabLinked.has(e.id) ? '<span class="chip knab" title="Gekoppeld aan een Knab-transactie">Knab ✓</span>' : manual.includes(e.type) && !e.reference_id ? `<button class="x" data-action="delete-bank" data-id="${e.id}" title="Verwijderen">×</button>` : ''}</td></tr>`).join('')}</tbody></table>` : empty('Nog geen mutaties. Begin met de eerste storting van jullie startkapitaal.', '<button class="btn primary" data-action="bank-entry">＋ Storting</button>')}
       </section>`;
   },
 
@@ -2304,11 +2307,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 49;
-const APP_BUILD = '2026-12-02';
+const APP_VERSION = 50;
+const APP_BUILD = '2026-12-04';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [50, '2026-12-04', 'Bankmutaties die aan een Knab-transactie gekoppeld zijn, kun je niet meer per ongeluk verwijderen (label "Knab ✓"); via de mutatie kun je de koppeling losmaken.'],
   [48, '2026-12-02', 'Testversie om de melding "Nieuwe versie klaar" te controleren.'],
   [47, '2026-12-02', 'Team toont wanneer iemand echt laatst actief was; melding "Nieuwe versie" verschijnt vanzelf en de app werkt zichzelf bij.'],
   [46, '2026-12-01', 'Mail koppelen aan een inkoop die al een bon heeft vervangt die bon niet meer (tenzij je dat kiest).'],
@@ -3076,7 +3080,7 @@ document.addEventListener('click', async e => {
       case 'settle': settleForm(id); break;
       case 'bank-entry': bankEntryForm(); break;
       case 'balance': balanceForm(); break;
-      case 'delete-bank': if (await confirmDialog('Mutatie verwijderen?', 'Deze bankmutatie wordt verwijderd.')) { await store.remove('bank_entries', id); render(); } break;
+      case 'delete-bank': if (bankTxs().some(t => t.matched === `bank_entries:${id}`)) { toast('Gekoppeld aan Knab: maak eerst de koppeling los', 'bad'); break; } if (await confirmDialog('Mutatie verwijderen?', 'Deze bankmutatie wordt verwijderd.')) { await store.remove('bank_entries', id); render(); } break;
       case 'export': exportCsv(); break;
       case 'save-shares': {
         const shares = {}; document.querySelectorAll('[data-share]').forEach(i => { shares[i.dataset.share] = n(i.value); });
