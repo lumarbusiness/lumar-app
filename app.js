@@ -78,7 +78,7 @@ function fieldHtml(f) {
   const v = f.value ?? '';
   let input;
   if (f.type === 'select') input = `<select name="${f.name}" ${req}>${options(f.options, v)}</select>`;
-  else if (f.type === 'textarea') input = `<textarea name="${f.name}" rows="3" placeholder="${esc(f.placeholder || '')}">${esc(v)}</textarea>`;
+  else if (f.type === 'textarea') input = `<textarea name="${f.name}" rows="${f.rows || 3}" placeholder="${esc(f.placeholder || '')}">${esc(v)}</textarea>`;
   else if (f.type === 'money') input = `<input name="${f.name}" type="number" step="0.01" min="${f.allowNegative ? '' : '0'}" inputmode="decimal" value="${esc(v)}" placeholder="0,00" ${req}>`;
   else if (f.type === 'file') {
     const acc = f.accept || 'image/*,application/pdf';
@@ -1732,29 +1732,115 @@ function webForm(id) {
   });
 }
 
+// Mail vanuit de app: komt in de wachtrij en wordt via het Gmail-script verstuurd vanaf info.lumarbusiness@gmail.com
+const MAIL_FROM = 'info.lumarbusiness@gmail.com';
+const outbox = () => (S().items || []).filter(i => i.module === 'outmail').map(i => ({ ...i.data, id: i.id, created_at: i.created_at }));
+const gmailCanSend = () => n(S().settings.gmail_script?.v) >= 2;
+const OUT_STATUS = { queued: ['In wachtrij', 'warn'], sending: ['Wordt verstuurd', 'warn'], sent: ['Verstuurd', 'ps-posted'], failed: ['Mislukt', 'late'] };
+let outboxTimer = null;
+function watchOutbox() {
+  if (outboxTimer) return;
+  let tries = 0;
+  outboxTimer = setInterval(async () => {
+    tries++;
+    const before = new Set(outbox().filter(m => m.status === 'sent').map(m => m.id));
+    await store.reload().catch(() => {});
+    const now = outbox(), fresh = now.filter(m => m.status === 'sent' && !before.has(m.id)), failed = now.filter(m => m.status === 'failed' && !m.seen_fail);
+    fresh.forEach(m => toast(`Mail verstuurd naar ${m.to}`));
+    for (const m of failed) { toast(`Mail naar ${m.to} niet verstuurd: ${m.error || 'onbekende fout'}`, 'bad'); await saveItem('outmail', m.id, { seen_fail: true }).catch(() => {}); }
+    render();
+    if (!now.some(m => ['queued', 'sending'].includes(m.status)) || tries > 24) { clearInterval(outboxTimer); outboxTimer = null; }
+  }, 15000);
+}
+function composeMail({ to, subject, body, ref = null, title = 'Mail versturen', after }) {
+  openForm({
+    eyebrow: 'E-mail', title, submit: '✉ Versturen',
+    intro: `${gmailCanSend() ? '' : '<div class="banner warn">Het Gmail-script moet nog één keer worden bijgewerkt voordat de app kan mailen: <b>Instellingen → Koppelingen → Gmail → Nieuwe koppelcode</b>. Tot die tijd blijft deze mail in de wachtrij staan en gaat hij daarna vanzelf de deur uit.</div>'}`,
+    fields: [
+      { name: 'from', type: 'html', wide: true, html: `<div class="mail-from"><span>Van</span><b>LUMAR Watches &lt;${MAIL_FROM}&gt;</b></div>` },
+      { name: 'to', label: 'Aan', type: 'email', value: to, required: true, wide: true },
+      { name: 'subject', label: 'Onderwerp', value: subject, required: true, wide: true },
+      { name: 'body', label: 'Bericht', type: 'textarea', value: body, wide: true, rows: 14 },
+    ],
+    onSubmit: async d => {
+      const addr = String(d.to || '').trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(addr)) { toast('Vul een geldig e-mailadres in', 'bad'); return false; }
+      if (!String(d.body || '').trim()) { toast('Het bericht is leeg', 'bad'); return false; }
+      if (/\[(?:datum|date|verzendadres|bedrag)[^\]]*\]/i.test(d.body)) { if (!await confirmDialog('Er staat nog een [invulveld] in de mail', 'Er staat nog tekst tussen [vierkante haken] die je waarschijnlijk wilde aanpassen. Toch versturen?', 'Toch versturen')) return false; }
+      await saveItem('outmail', null, { to: addr, subject: d.subject, body: d.body, ref, status: 'queued', by: store.user.name });
+      toast(gmailCanSend() ? 'Mail staat klaar: binnen een minuut verstuurd vanaf info.lumarbusiness@gmail.com' : 'Mail staat in de wachtrij (Gmail-script nog bijwerken)');
+      if (after) await after(d);
+      watchOutbox(); render();
+    },
+  });
+}
+// Mails die bij een referentie horen: wat wij stuurden + reacties die binnenkwamen
+function mailThread(ref) {
+  if (!ref) return '';
+  const outs = outbox().filter(m => m.ref === ref).map(m => ({ date: m.sent_at || m.created_at, dir: 'out', subject: m.subject, who: m.to, status: m.status, error: m.error }));
+  const ins = items('mail').filter(m => String(m.subject || '').toUpperCase().includes(ref)).map(m => ({ date: m.date, dir: 'in', subject: m.subject, who: mailSender(m.from), snippet: cleanMail(m.snippet, true).slice(0, 160) }));
+  const all = [...outs, ...ins].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  if (!all.length) return '';
+  return `<h3>Mails</h3><ul class="mail-thread">${all.map(m => `<li class="${m.dir}"><div><b>${m.dir === 'out' ? '↗ Verstuurd' : '↙ Ontvangen'} · ${esc(m.subject || '')}</b><small>${m.dir === 'out' ? 'aan' : 'van'} ${esc(m.who || '')} · ${fdt(m.date)}${m.error ? ` · ${esc(m.error)}` : ''}</small>${m.snippet ? `<p>${esc(m.snippet)}</p>` : ''}</div>${m.dir === 'out' ? `<span class="chip ${OUT_STATUS[m.status]?.[1] || ''}">${OUT_STATUS[m.status]?.[0] || esc(m.status)}</span>` : ''}</li>`).join('')}</ul>${ins.length ? '' : '<p class="muted small">Reacties op deze mails komen hier vanzelf bij (via Gmail, binnen 15 minuten).</p>'}`;
+}
+
+const WEB_FLOW = ['received', 'reviewing', 'offer_sent', 'accepted', 'paid'];
+function webStepper(status) {
+  const fl = status === 'declined' ? ['received', 'reviewing', 'declined'] : WEB_FLOW, idx = fl.indexOf(status);
+  return `<ol class="wstep">${fl.map((k, i) => `<li class="${i < idx ? 'past' : i === idx ? 'now' : ''}${k === 'declined' ? ' decl' : ''}"><button type="button" data-wstep="${k}" title="Status op ${webStatus(k)} zetten"><i></i><span>${k === 'received' ? 'Ontvangen' : webStatus(k)}</span></button></li>`).join('')}</ol>`;
+}
+function offerMail(o, kind, amount = o.offer_amount) {
+  const en = o.lang === 'en', first = String(o.name || '').split(' ')[0], trade = o.tradein_watch_id && watchById(o.tradein_watch_id);
+  const sig = en ? `Kind regards,\n${store.user.name}\nLUMAR Watches` : `Groet,\n${store.user.name}\nLUMAR Watches`;
+  const status = `${SITE_URL}#status`, amt = amount ? euro(amount) : (en ? '[amount]' : '[bedrag]'), w = `${o.brand} ${o.model}`;
+  const T = {
+    offer: en ? [`Our offer for your ${w} (${o.ref})`, `Hi ${first},\n\nThank you for offering your ${w}. Based on your photos and current market prices, we would like to offer ${amt}.${trade ? `\nWe will deduct this amount from the price of the ${wname(trade)}.` : ''}\n\nThis offer is without obligation and valid for 7 days. You can accept or decline it on our website with reference ${o.ref} and your email address:\n${status}\n\nOr simply reply to this email.\n\n${sig}`]
+      : [`Ons bod op je ${w} (${o.ref})`, `Hoi ${first},\n\nBedankt voor het aanbieden van je ${w}. Op basis van je foto's en de huidige marktprijzen bieden we je ${amt}.${trade ? `\nDit bedrag verrekenen we met de prijs van de ${wname(trade)}.` : ''}\n\nDit bod is vrijblijvend en 7 dagen geldig. Je kunt het op onze website accepteren of afwijzen met referentie ${o.ref} en je e-mailadres:\n${status}\n\nOf reageer gewoon op deze mail.\n\n${sig}`],
+    accepted: en ? [`Next steps for your ${w} (${o.ref})`, `Hi ${first},\n\nGreat that you accept our offer of ${amt}. This is how we proceed:\n\n1. [shipping address or pick-up appointment]\n2. As soon as the watch has arrived and matches the photos, we pay ${amt} within [number] working days.\n\nPlease send us the IBAN and account holder name for the payment.\n\n${sig}`]
+      : [`Zo gaan we verder met je ${w} (${o.ref})`, `Hoi ${first},\n\nFijn dat je akkoord gaat met ons bod van ${amt}. Zo gaan we verder:\n\n1. [verzendadres of afspraak om op te halen]\n2. Zodra het horloge binnen is en overeenkomt met de foto's, betalen we ${amt} binnen [aantal] werkdagen.\n\nWil je ons je IBAN en de naam van de rekeninghouder sturen voor de betaling?\n\n${sig}`],
+    declined: en ? [`Your ${w} (${o.ref})`, `Hi ${first},\n\nThank you for offering your ${w}. After reviewing it, we unfortunately won't make an offer this time.\n\nGood luck with the sale!\n\n${sig}`]
+      : [`Je ${w} (${o.ref})`, `Hoi ${first},\n\nBedankt voor het aanbieden van je ${w}. We hebben er goed naar gekeken, maar doen deze keer helaas geen bod.\n\nVeel succes met de verkoop!\n\n${sig}`],
+    paid: en ? [`Payment for your ${w} (${o.ref})`, `Hi ${first},\n\nWe have received your ${w} and transferred ${amt} today. Thank you for the smooth deal!\n\n${sig}`]
+      : [`Betaling voor je ${w} (${o.ref})`, `Hoi ${first},\n\nWe hebben je ${w} ontvangen en vandaag ${amt} overgemaakt. Bedankt voor de fijne afhandeling!\n\n${sig}`],
+    free: en ? [`Your ${w} (${o.ref})`, `Hi ${first},\n\n\n\n${sig}`] : [`Je ${w} (${o.ref})`, `Hoi ${first},\n\n\n\n${sig}`],
+  }[kind];
+  return { to: o.email, subject: T[0], body: T[1], ref: o.ref };
+}
+
 async function offerDetail(id) {
-  const o = S().web_submissions.find(x => x.id === id); if (!o) return;
+  let o = S().web_submissions.find(x => x.id === id); if (!o) return;
+  // Geopend door jullie = in beoordeling (zichtbaar voor de verkoper op de statuspagina)
+  if (o.status === 'received') { try { await store.update('web_submissions', id, { status: 'reviewing', updated_at: new Date().toISOString() }); o = S().web_submissions.find(x => x.id === id) || { ...o, status: 'reviewing' }; } catch {} }
   const trade = o.tradein_watch_id && watchById(o.tradein_watch_id);
   const row = (l, v) => v === null || v === undefined || v === '' ? '' : `<div class="kv"><span>${l}</span><b>${v}</b></div>`;
-  const mail = (() => {
-    const en = o.lang === 'en', first = esc(o.name.split(' ')[0]);
-    const subj = en ? `Our offer for your ${o.brand} ${o.model} (${o.ref})` : `Ons bod op je ${o.brand} ${o.model} (${o.ref})`;
-    const amount = o.offer_amount ? euro(o.offer_amount) : '€ …';
-    const body = en ? `Hi ${o.name.split(' ')[0]},\n\nThank you for offering your ${o.brand} ${o.model}. Based on your photos and current market prices, we would like to offer ${amount}.${trade ? `\nThis amount will be deducted from the price of the ${wname(trade)}.` : ''}\n\nThis offer is without obligation and valid for 7 days. You can follow the status with reference ${o.ref} on our website.\n\nKind regards,\n${store.user.name} – LUMAR Watches`
-      : `Hoi ${o.name.split(' ')[0]},\n\nBedankt voor het aanbieden van je ${o.brand} ${o.model}. Op basis van je foto's en de huidige marktprijzen bieden we je ${amount}.${trade ? `\nDit bedrag verrekenen we met de prijs van de ${wname(trade)}.` : ''}\n\nDit bod is vrijblijvend en 7 dagen geldig. Je kunt de status volgen met referentie ${o.ref} op onze website.\n\nGroet,\n${store.user.name} – LUMAR Watches`;
-    return `mailto:${encodeURIComponent(o.email)}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(body)}`; void first;
-  })();
+  const next = {
+    reviewing: '<button type="button" class="btn primary" data-wmail="offer">✉ Bod mailen</button><button type="button" class="btn" data-wmail="declined">✉ Geen bod (afwijzen)</button>',
+    offer_sent: '<button type="button" class="btn" data-wmail="offer">✉ Bod opnieuw mailen</button>',
+    accepted: '<button type="button" class="btn" data-wmail="accepted">✉ Vervolgstappen mailen</button><button type="button" class="btn primary" data-wbuy>Gekocht → inkoop</button>',
+    paid: '<button type="button" class="btn" data-wmail="paid">✉ Betaling bevestigen</button>',
+  }[o.status] || '';
+  const hint = {
+    reviewing: 'Vul je bod in en klik op <b>Bod mailen</b>. De status gaat dan vanzelf naar <b>Bod verstuurd</b>.',
+    offer_sent: 'De verkoper kan het bod nu op de website accepteren of afwijzen, of op de mail reageren. Je ziet het hier vanzelf.',
+    accepted: o.seller_replied_at ? `De verkoper heeft het bod op ${fdt(o.seller_replied_at)} via de website geaccepteerd.` : 'De verkoper is akkoord. Mail de vervolgstappen en zet hem op <b>Gekocht</b> zodra het horloge binnen is.',
+    declined: o.seller_replied_at ? `De verkoper heeft het bod op ${fdt(o.seller_replied_at)} via de website afgewezen.` : '',
+    paid: 'Afgerond.',
+  }[o.status] || '';
   const dlg = openDialog(`<form class="modal-body wide" novalidate>
-    <header><div><div class="eyebrow">${esc(o.ref)} · ${o.kind === 'tradein' ? 'Inruil' : 'Aanbieding'} · ${fdate(String(o.created_at).slice(0, 10))}</div><h2>${esc(o.brand)} ${esc(o.model)}</h2><div><span class="chip ws-${o.status}">${webStatus(o.status)}</span></div></div><button type="button" class="x" data-close aria-label="Sluiten">×</button></header>
+    <header><div><div class="eyebrow">${esc(o.ref)} · ${o.kind === 'tradein' ? 'Inruil' : 'Aanbieding'} · ${fdate(String(o.created_at).slice(0, 10))}</div><h2>${esc(o.brand)} ${esc(o.model)}</h2></div><button type="button" class="x" data-close aria-label="Sluiten">×</button></header>
+    <div class="wstep-wrap">${webStepper(o.status)}</div>
+    ${hint ? `<p class="muted wstep-hint">${hint}</p>` : ''}
+    ${o.seller_reply ? `<div class="banner"><b>Reactie verkoper:</b> ${esc(o.seller_reply)}</div>` : ''}
     <div class="web-photos">${(o.photo_paths || []).map(p => { const k = (p.split('/').pop() || '').split('.')[0]; return `<a class="web-ph" data-wphoto="${esc(p)}" target="_blank" rel="noopener"><span>${esc(SLOT_LABEL[k] || k)}</span></a>`; }).join('')}</div>
     ${o.verify_times ? `<p class="muted">Controleer op de controlefoto's of de wijzers op <b>${esc(o.verify_times)}</b> staan.</p>` : ''}
     <div class="detail-grid">
       <div>
         <h3>Horloge</h3>${row('Referentie', esc(o.reference))}${row('Aankoopjaar', esc(o.year))}${row('Staat', esc(o.condition))}${row('Meegeleverd', esc((o.included || []).join(', ')))}${row('Vraagprijs', o.asking_price ? euro(o.asking_price) : '')}${o.notes ? `<p class="notes">${esc(o.notes)}</p>` : ''}
         ${trade ? `<h3>Inruil voor</h3>${row('Horloge', `<button type="button" class="link" data-action="watch" data-id="${trade.id}">${esc(wname(trade))}</button>`)}${row('Webprijs', euro(trade.web_price ?? trade.estimated_value))}` : ''}
+        ${mailThread(o.ref)}
       </div>
       <div>
-        <h3>Verkoper</h3>${row('Naam', esc(o.name))}${row('E-mail', `<a class="link" href="mailto:${esc(o.email)}">${esc(o.email)}</a>`)}${row('Telefoon', esc(o.phone))}${row('Woonplaats', esc(o.city))}${row('Taal', o.lang === 'en' ? 'Engels' : 'Nederlands')}
+        <h3>Verkoper</h3>${row('Naam', esc(o.name))}${row('E-mail', `<button type="button" class="link" data-wmail="free">${esc(o.email)}</button>`)}${row('Telefoon', o.phone ? `<a class="link" href="tel:${esc(o.phone)}">${esc(o.phone)}</a>` : '')}${row('Woonplaats', esc(o.city))}${row('Taal', o.lang === 'en' ? 'Engels' : 'Nederlands')}
         <h3>Ons bod</h3>
         <div class="grid">
           ${fieldHtml({ name: 'status', label: 'Status', type: 'select', options: WEB_STATUS, value: o.status })}
@@ -1763,20 +1849,32 @@ async function offerDetail(id) {
         </div>
       </div>
     </div>
-    <footer class="actions"><button type="button" class="btn ghost danger-text left" data-wdel>Verwijderen</button><a class="btn" href="${mail}">✉ Bod mailen</a>${['accepted', 'paid'].includes(o.status) ? `<button type="button" class="btn" data-wbuy>Gekocht → inkoop</button>` : ''}<button class="btn primary" type="submit">Opslaan</button></footer>
+    <footer class="actions"><button type="button" class="btn ghost danger-text left" data-wdel>Verwijderen</button>${next}<button class="btn ${next.includes('primary') ? '' : 'primary'}" type="submit">Opslaan</button></footer>
   </form>`, 'detail');
   dlg.querySelectorAll('[data-wphoto]').forEach(async a => { const u = await store.signedFrom('web-uploads', a.dataset.wphoto).catch(() => null); if (u) { a.href = u; a.style.backgroundImage = `url("${u}")`; a.classList.add('has-photo'); } });
-  const form = $('form', dlg);
+  const form = $('form', dlg), stSel = form.querySelector('[name=status]');
+  const setStep = k => { stSel.value = k; $('.wstep-wrap', dlg).innerHTML = webStepper(k); };
+  dlg.addEventListener('click', e => { const b = e.target.closest('[data-wstep]'); if (b) setStep(b.dataset.wstep); });
+  stSel.addEventListener('change', () => setStep(stSel.value));
+  const save = async (patch = {}) => { const d = formValues(form); await store.update('web_submissions', id, { status: d.status, offer_amount: d.offer_amount === '' ? null : n(d.offer_amount), offer_note: d.offer_note, updated_at: new Date().toISOString(), ...patch }); };
   form.addEventListener('submit', async e => {
-    e.preventDefault(); const d = formValues(form);
-    try { await store.update('web_submissions', id, { status: d.status, offer_amount: d.offer_amount === '' ? null : n(d.offer_amount), offer_note: d.offer_note, updated_at: new Date().toISOString() }); toast('Aanbieding bijgewerkt'); dlg.close(); render(); } catch (err) { toast(err.message, 'bad'); }
+    e.preventDefault();
+    try { await save(); toast('Aanbieding bijgewerkt'); dlg.close(); render(); } catch (err) { toast(err.message, 'bad'); }
   });
+  dlg.querySelectorAll('[data-wmail]').forEach(b => b.addEventListener('click', () => {
+    const kind = b.dataset.wmail, d = formValues(form), amount = d.offer_amount === '' ? null : n(d.offer_amount);
+    if (kind === 'offer' && !amount) { toast('Vul eerst je bod in', 'bad'); form.querySelector('[name=offer_amount]').focus(); return; }
+    const toStatus = { offer: 'offer_sent', declined: 'declined' }[kind];
+    dlg.close();
+    composeMail({ ...offerMail(o, kind, amount), title: { offer: 'Bod mailen', declined: 'Afwijzing mailen', accepted: 'Vervolgstappen mailen', paid: 'Betaling bevestigen', free: `Mail aan ${o.name}` }[kind],
+      after: async () => { try { await store.update('web_submissions', id, { offer_amount: amount, offer_note: d.offer_note, ...(toStatus ? { status: toStatus } : { status: d.status }), updated_at: new Date().toISOString() }); } catch (err) { toast(err.message, 'bad'); } } });
+  }));
   $('[data-wdel]', dlg).addEventListener('click', async () => {
     if (!await confirmDialog('Aanbieding verwijderen?', 'De gegevens en foto\'s van deze verkoper worden verwijderd. Dit kan niet ongedaan worden gemaakt.')) return;
     await store.removeFrom?.('web-uploads', o.photo_paths || []).catch(() => {});
     await store.remove('web_submissions', id); toast('Verwijderd'); dlg.close(); render();
   });
-  $('[data-wbuy]', dlg)?.addEventListener('click', () => { dlg.close(); purchaseForm({ prefill: { brand: o.brand, model: o.model, reference: o.reference, purchase_price: o.offer_amount, seller: o.name, purchase_platform: 'Website' }, after: () => store.update('web_submissions', id, { status: 'paid', updated_at: new Date().toISOString() }) }); });
+  $('[data-wbuy]', dlg)?.addEventListener('click', () => { const d = formValues(form); dlg.close(); purchaseForm({ prefill: { brand: o.brand, model: o.model, reference: o.reference, purchase_price: d.offer_amount || o.offer_amount, seller: o.name, purchase_platform: 'Website' }, after: () => store.update('web_submissions', id, { status: 'paid', updated_at: new Date().toISOString() }) }); });
 }
 
 const BID_STATUS = [['received', 'Nieuw'], ['accepted', 'Geaccepteerd'], ['countered', 'Tegenbod'], ['declined', 'Afgewezen'], ['sold', 'Verkocht'], ['expired', 'Verlopen']];
@@ -1794,7 +1892,7 @@ function bidMail(b, kind) {
     interest: en ? [`Your question about the ${b.watch_label}`, `Hi ${first},\n\nThanks for your interest in the ${b.watch_label}. \n\n${link}\n\nKind regards,\n${store.user.name} – LUMAR Watches`]
       : [`Je vraag over de ${b.watch_label}`, `Hoi ${first},\n\nBedankt voor je interesse in de ${b.watch_label}. \n\n${link}\n\nGroet,\n${store.user.name} – LUMAR Watches`],
   }[kind] || ['', ''];
-  return `mailto:${encodeURIComponent(b.email)}?subject=${encodeURIComponent(T[0])}&body=${encodeURIComponent(T[1])}`;
+  return { to: b.email, subject: `${T[0]} (${b.ref})`, body: T[1], ref: b.ref };
 }
 function bidDetail(id) {
   const b = S().web_bids.find(x => x.id === id); if (!b) return;
@@ -1813,9 +1911,10 @@ function bidDetail(id) {
     ${others.length ? `<div class="banner">Er ${others.length === 1 ? 'ligt nog 1 ander open bod' : `liggen nog ${others.length} andere open biedingen`} op dit horloge, hoogste ${euro(Math.max(...others.map(o => n(o.amount))))}.</div>` : ''}
     <div class="detail-grid">
       <div><h3>${isI ? 'Contact' : 'Bieder'}</h3>
-        <div class="kv"><span>Naam</span><b>${esc(b.name)}</b></div><div class="kv"><span>E-mail</span><b><a class="link" href="mailto:${esc(b.email)}">${esc(b.email)}</a></b></div>${b.phone ? `<div class="kv"><span>Telefoon</span><b>${esc(b.phone)}</b></div>` : ''}<div class="kv"><span>Taal</span><b>${b.lang === 'en' ? 'Engels' : 'Nederlands'}</b></div>
+        <div class="kv"><span>Naam</span><b>${esc(b.name)}</b></div><div class="kv"><span>E-mail</span><b><button type="button" class="link" data-bmail="interest">${esc(b.email)}</button></b></div>${b.phone ? `<div class="kv"><span>Telefoon</span><b>${esc(b.phone)}</b></div>` : ''}<div class="kv"><span>Taal</span><b>${b.lang === 'en' ? 'Engels' : 'Nederlands'}</b></div>
         ${b.message ? `<p class="notes">${esc(b.message)}</p>` : ''}
         ${w ? `<p><button type="button" class="link" data-action="watch" data-id="${w.id}">Horloge openen</button></p>` : ''}
+        ${mailThread(b.ref)}
       </div>
       <div><h3>Ons antwoord</h3><div class="grid">
         ${fieldHtml({ name: 'status', label: 'Status', type: 'select', options: BID_STATUS, value: b.status })}
@@ -1825,7 +1924,7 @@ function bidDetail(id) {
       </div></div>
     </div>
     <footer class="actions"><button type="button" class="btn ghost danger-text left" data-bdel>Verwijderen</button>
-      ${isI ? `<a class="btn" href="${bidMail(b, 'interest')}">✉ Mail beantwoorden</a>${b.phone ? `<a class="btn" href="tel:${esc(b.phone)}">☎ Bellen</a>` : ''}` : `<a class="btn" href="${bidMail(b, 'accepted')}">✉ Akkoord</a><a class="btn" href="${bidMail(b, 'countered')}">✉ Tegenbod</a><a class="btn" href="${bidMail(b, 'declined')}">✉ Afwijzen</a>`}
+      ${isI ? `<button type="button" class="btn" data-bmail="interest">✉ Mail beantwoorden</button>${b.phone ? `<a class="btn" href="tel:${esc(b.phone)}">☎ Bellen</a>` : ''}` : `<button type="button" class="btn" data-bmail="accepted">✉ Akkoord</button><button type="button" class="btn" data-bmail="countered">✉ Tegenbod</button><button type="button" class="btn" data-bmail="declined">✉ Afwijzen</button>`}
       <button class="btn primary" type="submit">Opslaan</button></footer>
   </form>`, 'detail');
   const form = $('form', dlg);
@@ -1839,6 +1938,20 @@ function bidDetail(id) {
       toast('Bod bijgewerkt'); dlg.close(); render();
     } catch (err) { toast(err.message, 'bad'); }
   });
+  dlg.querySelectorAll('[data-bmail]').forEach(btn => btn.addEventListener('click', () => {
+    const kind = btn.dataset.bmail, d = formValues(form), counter = d.counter_amount ? n(d.counter_amount) : null;
+    if (kind === 'countered' && !counter) { toast('Vul eerst je tegenbod in', 'bad'); form.querySelector('[name=counter_amount]')?.focus(); return; }
+    dlg.close();
+    composeMail({ ...bidMail({ ...b, counter_amount: counter }, kind), title: { accepted: 'Bod accepteren', countered: 'Tegenbod mailen', declined: 'Bod afwijzen', interest: `Mail aan ${b.name}` }[kind],
+      after: async () => {
+        if (kind === 'interest') return;
+        try {
+          await store.update('web_bids', id, { status: kind, counter_amount: counter, reply_note: d.reply_note, updated_at: new Date().toISOString() });
+          const reserve = kind === 'accepted' ? true : d.reserve;
+          if (w && reserve !== undefined && !!reserve !== !!w.web_reserved) await store.update('watches', w.id, { web_reserved: !!reserve, history: hist(w, reserve ? `Gereserveerd na bod ${b.ref}` : 'Reservering op website opgeheven') });
+        } catch (err) { toast(err.message, 'bad'); }
+      } });
+  }));
   $('[data-bdel]', dlg).addEventListener('click', async () => {
     if (!await confirmDialog(isI ? 'Aanvraag verwijderen?' : 'Bod verwijderen?', 'Dit bod en de gegevens van de bieder worden verwijderd. Dit kan niet ongedaan worden gemaakt.')) return;
     await store.remove('web_bids', id); toast('Verwijderd'); dlg.close(); render();
@@ -1853,7 +1966,7 @@ function alertMail(a, w) {
   const subj = en ? `Found: ${w ? wname(w) : a.brand}` : `Gevonden: ${w ? wname(w) : a.brand}`;
   const body = en ? `Hi,\n\nYou asked us to look out for a ${a.brand} ${a.model || ''}. We just got ${w ? `a ${wname(w)}` : 'one in'}:\n${link}\n\nKind regards,\nLUMAR Watches\n\n(Reply "stop" to stop receiving these alerts.)`
     : `Hoi,\n\nJe vroeg ons uit te kijken naar een ${a.brand} ${a.model || ''}. We hebben er net ${w ? `een ${wname(w)}` : 'een'} binnen:\n${link}\n\nGroet,\nLUMAR Watches\n\n(Antwoord "stop" als je geen meldingen meer wilt.)`;
-  return `mailto:${encodeURIComponent(a.email)}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(body)}`;
+  return { to: a.email, subject: subj, body, ref: null };
 }
 
 // Marketing
@@ -1967,7 +2080,7 @@ function launcher() {
     instellingen: `Ingelogd als ${me}`,
   };
   const rc = reconcile(st);
-  const badge = { financien: rc.ok ? pendingPayments(st).length : '!', taken: late, documenten: missingReceipts(st).length, website: (st.web_submissions || []).filter(x => x.status === 'received').length + (st.web_bids || []).filter(x => x.status === 'received').length };
+  const badge = { financien: rc.ok ? pendingPayments(st).length : '!', taken: late, documenten: missingReceipts(st).length, website: (st.web_submissions || []).filter(x => ['received', 'accepted'].includes(x.status)).length + (st.web_bids || []).filter(x => x.status === 'received').length };
   const h = new Date().getHours(), greet = h < 6 ? 'Goedenacht' : h < 12 ? 'Goedemorgen' : h < 18 ? 'Goedemiddag' : 'Goedenavond';
   return `<div class="launch">
     <div class="launch-hello"><h1>${greet}, ${esc(me)}</h1><p class="muted">${longDate()}</p></div>
@@ -2067,7 +2180,7 @@ Object.assign(pages, {
       ${withMatch ? `<div class="banner good">${withMatch} ${withMatch === 1 ? 'zoekopdracht heeft' : 'zoekopdrachten hebben'} een passend horloge op voorraad. Mail ze met één klik.</div>` : ''}
       ${all.length ? `<div class="card flush"><table class="table"><thead><tr><th>Zoekt</th><th>E-mail</th><th class="r">Max. prijs</th><th>Passend op voorraad</th><th>Gemeld</th><th></th></tr></thead><tbody>
         ${all.map(a => { const m = alertMatches(a); return `<tr class="${a.active && m.length ? 'match' : ''}"><td><b>${esc(a.brand)} ${esc(a.model || '')}</b>${a.note ? `<br><small class="muted">${esc(a.note)}</small>` : ''}<br><small class="muted">${fdate(String(a.created_at).slice(0, 10))} · ${a.lang === 'en' ? 'EN' : 'NL'}</small></td><td>${esc(a.email)}</td><td class="r">${a.max_price ? euro(a.max_price) : '—'}</td>
-          <td>${m.length ? m.map(w => `<a class="chip" href="${alertMail(a, w)}" data-action="web-alert-mailed" data-id="${a.id}">✉ ${esc(wname(w))}</a>`).join(' ') : '<span class="muted">Nog niets</span>'}</td>
+          <td>${m.length ? m.map(w => `<button type="button" class="chip" data-action="web-alert-mail" data-id="${a.id}" data-watch="${w.id}">✉ ${esc(wname(w))}</button>`).join(' ') : '<span class="muted">Nog niets</span>'}</td>
           <td>${a.notified_at ? fdate(String(a.notified_at).slice(0, 10)) : '—'}</td>
           <td class="r">${a.active ? `<button class="btn small" data-action="web-alert-off" data-id="${a.id}">Afmelden</button>` : '<span class="chip">Afgemeld</span>'}</td></tr>`; }).join('')}
       </tbody></table></div>` : empty('Nog geen zoekopdrachten. Bezoekers kunnen er een instellen op de collectiepagina van de website.')}`;
@@ -2307,11 +2420,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 50;
+const APP_VERSION = 51;
 const APP_BUILD = '2026-12-04';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [51, '2026-12-04', 'Mailen vanuit de app vanaf info.lumarbusiness@gmail.com (aanbiedingen, biedingen, zoekopdrachten); statusbalk bij aanbiedingen loopt automatisch mee en verkopers kunnen een bod online accepteren.'],
   [50, '2026-12-04', 'Bankmutaties die aan een Knab-transactie gekoppeld zijn, kun je niet meer per ongeluk verwijderen (label "Knab ✓"); via de mutatie kun je de koppeling losmaken.'],
   [48, '2026-12-02', 'Testversie om de melding "Nieuwe versie klaar" te controleren.'],
   [47, '2026-12-02', 'Team toont wanneer iemand echt laatst actief was; melding "Nieuwe versie" verschijnt vanzelf en de app werkt zichzelf bij.'],
@@ -2415,7 +2529,7 @@ function settingsIntegrations() {
     <div class="integ">
       <div class="integ-row"><div><b>OneDrive</b><p class="muted">Bekijk al je OneDrive-bestanden in Documenten → OneDrive. Bonnen, documenten en logo's gaan daarnaast automatisch naar <code>LUMAR/Bonnen/&lt;jaar&gt;/&lt;kwartaal&gt;/</code>, <code>LUMAR/Documenten/</code> en <code>LUMAR/Branding/</code>.</p>${status(od?.connected, od?.account)}</div>
         <div class="row-actions">${od?.connected ? '<button class="btn" data-action="onedrive-sync">Nu synchroniseren</button><button class="btn ghost danger-text" data-action="integ-disconnect" data-provider="onedrive">Ontkoppelen</button>' : `<button class="btn primary" data-action="onedrive-connect" ${pending ? 'disabled' : ''}>Koppel OneDrive</button>`}</div></div>
-      <div class="integ-row"><div><b>Gmail</b><p class="muted">Mails komen binnen onder Documenten → Mail, waar je ze als bon koppelt.</p><label class="field inline"><span>Welke mails</span><select data-setting="gmail_scope">${options([['all', 'Alles uit de inbox (+ label LUMAR)'], ['nopromo', 'Inbox zonder Reclame en Sociaal'], ['receipts', 'Alleen bonnen, facturen en bestellingen']], S().settings.gmail_scope || 'all')}</select></label>${status(gm?.connected, gm?.connected ? `info.lumarbusiness@gmail.com · laatste contact ${ago(gm.updated_at)}` : '')}${gmailStale() ? GMAIL_STALE_HTML : ''}</div>
+      <div class="integ-row"><div><b>Gmail</b><p class="muted">Mails komen binnen onder Documenten → Mail, waar je ze als bon koppelt. Mails die je in de app verstuurt (biedingen, aanbiedingen, zoekopdrachten) gaan vanaf dit adres de deur uit.</p>${gm?.connected && !gmailCanSend() ? '<div class="banner warn">Om vanuit de app te kunnen mailen moet het Gmail-script één keer worden bijgewerkt: klik op <b>Nieuwe koppelcode</b> en volg de stappen.</div>' : ''}${outbox().filter(m => ['queued', 'sending'].includes(m.status)).length ? `<p class="small"><span class="chip warn">${outbox().filter(m => ['queued', 'sending'].includes(m.status)).length} in de wachtrij</span></p>` : ''}<label class="field inline"><span>Welke mails</span><select data-setting="gmail_scope">${options([['all', 'Alles uit de inbox (+ label LUMAR)'], ['nopromo', 'Inbox zonder Reclame en Sociaal'], ['receipts', 'Alleen bonnen, facturen en bestellingen']], S().settings.gmail_scope || 'all')}</select></label>${status(gm?.connected, gm?.connected ? `info.lumarbusiness@gmail.com · laatste contact ${ago(gm.updated_at)}` : '')}${gmailStale() ? GMAIL_STALE_HTML : ''}</div>
         <div class="row-actions">${gm?.connected ? '<button class="btn" data-action="gmail-setup">Nieuwe koppelcode</button><button class="btn ghost danger-text" data-action="integ-disconnect" data-provider="gmail">Ontkoppelen</button>' : `<button class="btn primary" data-action="gmail-setup" ${pending ? 'disabled' : ''}>Koppel Gmail</button>`}</div></div>
       <div class="integ-row"><div><b>Knab (bank)</b><p class="muted">Alleen meelezen via Enable Banking: de echte bij- en afschrijvingen komen binnen onder Financiën → Bank. Elke ±180 dagen opnieuw goedkeuren bij Knab.</p>${status(integ?.knab?.connected, integ?.knab?.account)}</div>
         <div class="row-actions">${integ?.knab?.connected ? '<button class="btn" data-go="financien/bank">Bekijken</button><button class="btn ghost danger-text" data-action="integ-disconnect" data-provider="knab">Ontkoppelen</button>' : `<button class="btn primary" data-action="bank-connect" ${pending ? 'disabled' : ''}>Koppel Knab</button>`}</div></div>
@@ -2426,7 +2540,7 @@ function settingsIntegrations() {
     </div></section>`;
 }
 
-const GMAIL_SCRIPT = (secret) => `// LUMAR – mail uit Gmail naar de LUMAR-app (Documenten → Mail)
+const GMAIL_SCRIPT = (secret) => `// LUMAR – mail uit Gmail naar de LUMAR-app (Documenten → Mail) en mails vanuit de app versturen (versie 2)
 // Welke mails worden meegenomen stel je in de app in: Instellingen → Koppelingen.
 const LUMAR_URL = '${config.SUPABASE_URL}/functions/v1/lumar-gmail-inbox';
 const LUMAR_CODE = '${secret}';
@@ -2436,9 +2550,25 @@ function stuur(data) {
     payload: JSON.stringify(Object.assign({ code: LUMAR_CODE }, data)) });
 }
 
+// Mails die in de app op "Versturen" zijn gezet, verzenden vanaf dit Gmail-adres (elke minuut)
+function lumarOutbox() {
+  const r = stuur({ outbox: true, v: 2 });
+  if (r.getResponseCode() !== 200) { console.log(r.getContentText()); return; }
+  const mails = JSON.parse(r.getContentText()).mails || [];
+  if (!mails.length) return;
+  const klaar = mails.map(m => {
+    try {
+      const html = m.body.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/(https?:\\/\\/[^\\s]+)/g, '<a href="$1">$1</a>').replace(/\\n/g, '<br>');
+      GmailApp.sendEmail(m.to, m.subject, m.body, { name: 'LUMAR Watches', htmlBody: '<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.5;color:#14130f">' + html + '</div>' });
+      return { id: m.id, ok: true };
+    } catch (e) { return { id: m.id, ok: false, error: String(e && e.message || e).slice(0, 300) }; }
+  });
+  stuur({ sent: klaar });
+}
+
 function lumarSync() {
   const props = PropertiesService.getScriptProperties();
-  const cfgRes = stuur({ config: true });
+  const cfgRes = stuur({ config: true, v: 2 });
   if (cfgRes.getResponseCode() !== 200) { console.log(cfgRes.getContentText()); return; }
   const cfg = JSON.parse(cfgRes.getContentText());
   const start = Date.now();
@@ -2467,7 +2597,9 @@ function lumarSync() {
 function installeer() {
   ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('lumarSync').timeBased().everyMinutes(15).create();
+  ScriptApp.newTrigger('lumarOutbox').timeBased().everyMinutes(1).create();
   PropertiesService.getScriptProperties().deleteProperty('laatste');
+  lumarOutbox();
   lumarSync();
 }
 `;
@@ -2480,7 +2612,7 @@ async function gmailSetup() {
       <li>Log in op Gmail met <b>info.lumarbusiness@gmail.com</b> en ga naar <b>script.google.com</b> → <b>Nieuw project</b>.</li>
       <li>Open het bestaande project (of maak een nieuw project), selecteer alle code, verwijder die en plak de code hieronder erin (knop <b>Kopiëren</b>). Klik op 💾 opslaan.</li>
       <li>Kies bovenaan de functie <b>installeer</b> en klik op <b>Uitvoeren</b>. Geef toestemming (Geavanceerd → Ga naar project).</li>
-      <li>Klaar: elke 15 minuten komen nieuwe mails binnen onder Documenten → Mail. De eerste keer worden de mails van de afgelopen 30 dagen opgehaald.</li>
+      <li>Klaar: elke 15 minuten komen nieuwe mails binnen onder Documenten → Mail (de eerste keer van de afgelopen 30 dagen), en mails die je in de app verstuurt gaan binnen een minuut de deur uit vanaf info.lumarbusiness@gmail.com. Ze staan daarna ook in Gmail bij <b>Verzonden</b>.</li>
     </ol>
     <p class="muted">Deze code bevat een geheime sleutel en is alleen nu zichtbaar. Maak je later een nieuwe code, dan werkt de oude niet meer.</p>
     <textarea class="code" readonly rows="14">${esc(code)}</textarea>
@@ -3047,7 +3179,7 @@ document.addEventListener('click', async e => {
       case 'web-toggle': { e.stopPropagation(); const w = watchById(id); if (!w.web_published && !w.web_slug) { webForm(id); break; } await store.update('watches', id, { web_published: !w.web_published, history: hist(w, w.web_published ? 'Van de website gehaald' : 'Online gezet op de website') }); toast(w.web_published ? 'Offline gehaald' : 'Staat online'); render(); break; }
       case 'web-offer': offerDetail(id); break;
       case 'web-bid': bidDetail(id); break;
-      case 'web-alert-mailed': { const a2 = S().web_alerts.find(x => x.id === id); setTimeout(async () => { await store.update('web_alerts', id, { notified_at: new Date().toISOString() }); render(); }, 300); void a2; break; }
+      case 'web-alert-mail': { const a2 = S().web_alerts.find(x => x.id === id), w2 = watchById(a.dataset.watch); if (a2) composeMail({ ...alertMail(a2, w2), title: 'Zoekopdracht mailen', after: async () => { await store.update('web_alerts', id, { notified_at: new Date().toISOString() }); } }); break; }
       case 'web-alert-off': await store.update('web_alerts', id, { active: false }); toast('Afgemeld'); render(); break;
       case 'wish': wishForm(); break;
       case 'edit-wish': wishForm(id); break;

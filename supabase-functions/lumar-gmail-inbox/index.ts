@@ -33,13 +33,44 @@ Deno.serve(async req => {
     // Het script vraagt eerst welke mails het moet sturen (instelbaar in de app)
     // elk contact van het script bijhouden, zodat de app ziet of het script nog draait
     await db.from('integrations').update({ updated_at: new Date().toISOString() }).eq('provider', 'gmail');
+    // Scriptversie bijhouden: vanaf versie 2 kan het script mails vanuit de app versturen
+    if (body.v) {
+      const { data: cur } = await db.from('settings').select('value').eq('key', 'gmail_script').maybeSingle();
+      if (Number((cur?.value as any)?.v || 0) !== Number(body.v)) await db.from('settings').upsert({ key: 'gmail_script', value: { v: Number(body.v), at: new Date().toISOString() } });
+    }
+    // Wachtrij: mails die in de app op "Versturen" zijn gezet
+    if (body.outbox) {
+      const { data: rows, error } = await db.from('items').select('id, data, created_at').eq('module', 'outmail').in('data->>status', ['queued', 'sending']).order('created_at').limit(40);
+      if (error) throw error;
+      const now = Date.now(), mails: { id: string; to: string; subject: string; body: string }[] = [];
+      for (const r of rows || []) {
+        const d = r.data as any;
+        // 'sending' die al 10 minuten hangt (script afgebroken) opnieuw proberen
+        if (d.status === 'sending' && now - new Date(d.sending_at || 0).getTime() < 10 * 60e3) continue;
+        if (mails.length >= 10) break;
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(d.to || ''))) { await db.from('items').update({ data: { ...d, status: 'failed', error: 'Ongeldig e-mailadres' } }).eq('id', r.id); continue; }
+        await db.from('items').update({ data: { ...d, status: 'sending', sending_at: new Date().toISOString(), tries: Number(d.tries || 0) + 1 } }).eq('id', r.id);
+        mails.push({ id: r.id, to: String(d.to).trim(), subject: String(d.subject || '').slice(0, 250), body: String(d.body || '').slice(0, 20000) });
+      }
+      return json({ mails });
+    }
+    if (Array.isArray(body.sent)) {
+      for (const s of body.sent.slice(0, 20)) {
+        const { data: r } = await db.from('items').select('data').eq('id', s.id).eq('module', 'outmail').maybeSingle();
+        if (!r) continue;
+        const d = r.data as any;
+        const patch = s.ok ? { status: 'sent', sent_at: new Date().toISOString(), error: null } : { status: Number(d.tries || 0) >= 3 ? 'failed' : 'queued', error: String(s.error || 'Versturen mislukt').slice(0, 300) };
+        await db.from('items').update({ data: { ...d, ...patch } }).eq('id', s.id);
+      }
+      return json({ ok: true });
+    }
     if (body.config) {
       const { data: st } = await db.from('settings').select('value').eq('key', 'gmail_scope').maybeSingle();
       const scope = (st?.value as string) || 'all';
       const query = ({
         all: '(in:inbox OR label:LUMAR)',
         nopromo: '(in:inbox OR label:LUMAR) -category:promotions -category:social',
-        receipts: '(label:LUMAR OR from:(vinted OR chrono24 OR catawiki) OR subject:(bon OR factuur OR invoice OR receipt OR bestelling OR order OR betaling OR betaald))',
+        receipts: '(label:LUMAR OR from:(vinted OR chrono24 OR catawiki) OR subject:(bon OR factuur OR invoice OR receipt OR bestelling OR order OR betaling OR betaald OR LMR OR BOD))',
       } as Record<string, string>)[scope] || '(in:inbox OR label:LUMAR)';
       return json({ query, days: 30 });
     }

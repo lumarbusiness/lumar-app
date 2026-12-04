@@ -845,3 +845,31 @@ tr:hover .od-eye, tr.od-hid .od-eye { opacity: 1; }
 .tiles { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
 @media (min-width: 1100px) { .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } .tile { min-height: 0; } }
 @media (max-width: 860px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Aanbiedingen: statusbalk (zelfde stappen als op de website) */
+.wstep-wrap { margin: 4px 0 6px; }
+.wstep { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); }
+.wstep li { position: relative; }
+.wstep li::before { content: ""; position: absolute; top: 19px; left: -50%; right: 50%; height: 2px; background: var(--line); }
+.wstep li:first-child::before { display: none; }
+.wstep li.past::before, .wstep li.now::before { background: var(--ink); }
+.wstep button { position: relative; z-index: 1; width: 100%; min-height: 44px; border: 0; background: none; display: grid; justify-items: center; gap: 6px; padding: 10px 2px 0; font: inherit; font-size: 12px; color: var(--muted); cursor: pointer; text-align: center; }
+.wstep i { width: 18px; height: 18px; border-radius: 50%; background: var(--card); border: 2px solid var(--line-2); box-sizing: border-box; }
+.wstep li.past i { background: var(--ink); border-color: var(--ink); }
+.wstep li.now i { background: var(--gold); border-color: var(--gold); box-shadow: 0 0 0 5px rgba(176,141,79,.2); }
+.wstep li.now button { color: var(--ink); font-weight: 700; }
+.wstep li.decl.now i { background: var(--bad); border-color: var(--bad); box-shadow: 0 0 0 5px rgba(180,65,47,.15); }
+.wstep button:hover span { text-decoration: underline; }
+.wstep-hint { margin: 2px 0 12px; font-size: 13px; }
+@media (max-width: 640px) { .wstep button { font-size: 10.5px; } }
+
+/* Mail vanuit de app */
+.mail-from { display: flex; gap: 10px; align-items: baseline; padding: 10px 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; font-size: 14px; }
+.mail-from span { color: var(--muted); font-size: 12px; min-width: 34px; }
+.mail-thread { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.mail-thread li { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.mail-thread li.in { background: var(--gold-soft); border-color: transparent; }
+.mail-thread li div { min-width: 0; display: grid; gap: 2px; font-size: 13px; }
+.mail-thread li b { overflow-wrap: anywhere; }
+.mail-thread li small { color: var(--muted); }
+.mail-thread li p { margin: 4px 0 0; color: var(--ink-2); }
