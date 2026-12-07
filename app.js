@@ -393,7 +393,7 @@ function knabCard() {
   const open = bankTxs().filter(t => !t.matched), show = ui.bankAll ? open : open.slice(0, 15);
   const ok = diff !== null && Math.abs(diff) < 0.01;
   return `<section class="card"><div class="card-head"><h2>Knab-rekening</h2><div class="row-actions"><button class="btn small" data-action="bank-sync" ${bankSyncing ? 'disabled' : ''}>${bankSyncing ? 'Bezig…' : '↻ Nu ophalen'}</button></div></div>
-    ${bs.error ? `<div class="banner warn">${esc(bs.error)} <button class="btn small" data-action="bank-connect">Opnieuw koppelen</button></div>` : ''}
+    ${bs.error ? `<div class="banner warn">${esc(bs.error)} ${bs.error_kind === 'expired' ? '<button class="btn small" data-action="bank-connect">Opnieuw koppelen</button>' : '<button class="btn small" data-action="bank-sync">Opnieuw proberen</button>'}</div>` : ''}
     ${days !== null && days <= 14 ? `<div class="banner warn">De toestemming bij Knab verloopt ${days <= 0 ? 'vandaag' : `over ${days} ${days === 1 ? 'dag' : 'dagen'}`}. Klik op <b>Opnieuw koppelen</b> en keur het goed bij Knab. <button class="btn small" data-action="bank-connect">Opnieuw koppelen</button></div>` : ''}
     <section class="stats">${stat('Saldo bij Knab', bs.balance == null ? '—' : euro(bs.balance), bs.balance_date ? `stand ${fdate(String(bs.balance_date).slice(0, 10))}` : '')}${stat('Saldo volgens de app', euro(appBal))}${stat('Verschil', diff === null ? '—' : ok ? '<span class="good">✓ Klopt</span>' : signed(diff), diff !== null && !ok ? 'verwerk de transacties hieronder' : '')}${stat('Te verwerken', String(open.length))}</section>
     <p class="muted small">${esc(x.account || 'Knab')} · laatst opgehaald ${fdt(bs.last_sync)}${bs.valid_until ? ` · toestemming tot ${fdate(String(bs.valid_until).slice(0, 10))}` : ''}</p>
@@ -2493,11 +2493,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 53;
-const APP_BUILD = '2026-12-04';
+const APP_VERSION = 54;
+const APP_BUILD = '2026-12-07';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [54, '2026-12-07', 'Knab: geen onterechte melding "toestemming verlopen" meer. De app vraagt nu aan de bank of de koppeling nog geldig is en laat bij een tijdelijke storing gewoon opnieuw proberen.'],
   [53, '2026-12-04', 'Alle mails vanuit de app in de nieuwe LUMAR-huisstijl (bod, afwijzing, vervolgstappen, betaling, biedingen, zoekopdrachten), met voorbeeld voor het versturen.'],
   [52, '2026-12-04', 'Nieuw app-logo: wijzerplaat met gefacetteerde gouden wijzers die samen de L vormen.'],
   [51, '2026-12-04', 'Mailen vanuit de app vanaf info.lumarbusiness@gmail.com (aanbiedingen, biedingen, zoekopdrachten); statusbalk bij aanbiedingen loopt automatisch mee en verkopers kunnen een bod online accepteren.'],

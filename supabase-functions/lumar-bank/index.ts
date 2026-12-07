@@ -1,5 +1,10 @@
 // LUMAR – Knab-rekening (alleen meelezen) via Enable Banking. Alleen voor ingelogde leden.
-import { admin, cors, json, requireMember, HttpError, randomToken, sha256, CALLBACK_URL, eb, BANK_STATE_ID } from '../_shared/common.ts';
+import { admin, cors, json, requireMember, HttpError, randomToken, sha256, CALLBACK_URL, eb as ebRaw, BANK_STATE_ID } from '../_shared/common.ts';
+
+// Iemand drukt in de app op ophalen (of opent de bankpagina): dan sturen we zijn IP en browser mee.
+// Zo weet de bank dat de gebruiker zelf kijkt en geldt de PSD2-limiet van 4 keer per dag zonder gebruiker niet.
+let PSU: Record<string, string> = {};
+const eb = (path: string, init: any = {}) => ebRaw(path, path.startsWith('/accounts/') ? { ...init, headers: { ...PSU, ...(init.headers || {}) } } : init);
 
 const DAY = 86400e3;
 
@@ -9,6 +14,11 @@ Deno.serve(async req => {
     const user = await requireMember(req);
     const body = await req.json().catch(() => ({}));
     const db = admin();
+    const ip = (req.headers.get('x-forwarded-for') || req.headers.get('cf-connecting-ip') || '').split(',')[0].trim();
+    const ua = req.headers.get('user-agent') || '';
+    PSU = {};
+    if (/^(\d{1,3}\.){3}\d{1,3}$|^[0-9a-f:]+$/i.test(ip)) PSU['Psu-Ip-Address'] = ip;
+    if (ua) PSU['Psu-User-Agent'] = ua.slice(0, 300);
     if (body.action === 'connect') return json(await connect(db, user.id));
     if (body.action === 'sync') return json(await sync(db, !!body.full));
     if (body.action === 'disconnect') return json(await disconnect(db));
@@ -61,7 +71,7 @@ async function sync(db: any, full: boolean) {
       const from = !full && st.last_sync ? new Date(new Date(st.last_sync).getTime() - 10 * DAY) : new Date(Date.now() - 730 * DAY);
       let txs: any[] = [];
       try { txs = await fetchAll(acc.uid, from); }
-      catch (e) { if (st.last_sync && !full) throw e; txs = await fetchAll(acc.uid, new Date(Date.now() - 89 * DAY)); }
+      catch (e: any) { if ((st.last_sync && !full) || /RATE_LIMIT|SESSION/i.test(e?.code || '')) throw e; txs = await fetchAll(acc.uid, new Date(Date.now() - 89 * DAY)); }
       // bestaande transacties (ook van eerdere koppelingen) herkennen aan rekening + vaste Knab-code
       const { data: have } = await db.from('items').select('data').eq('module', 'banktx');
       const known = new Set((have || []).map((r: any) => txKey(r.data || {})));
@@ -96,13 +106,21 @@ async function sync(db: any, full: boolean) {
       const pick = (b?.balances || []).sort((x: any, y: any) => rank(x.balance_type) - rank(y.balance_type))[0];
       if (pick) { balance = (balance || 0) + Number(pick.balance_amount?.amount || 0); balanceDate = pick.reference_date || pick.last_change_date_time || ''; }
     }
-    await setState(db, { last_sync: new Date().toISOString(), balance, balance_date: balanceDate, error: null });
+    await setState(db, { last_sync: new Date().toISOString(), balance, balance_date: balanceDate, error: null, error_kind: null, error_raw: null });
     return { added, seen, balance };
   } catch (e: any) {
-    const msg = e?.message || String(e);
-    const expired = /expired|revoked|consent|unauthori|session/i.test(msg);
-    await setState(db, { error: expired ? 'De toestemming bij Knab is verlopen of ingetrokken. Koppel Knab opnieuw.' : msg, error_at: new Date().toISOString() });
-    throw new HttpError(400, expired ? 'De toestemming bij Knab is verlopen. Koppel Knab opnieuw.' : msg);
+    const msg = e?.message || String(e), code = String(e?.code || '');
+    console.error('knab sync', code, e?.raw || msg);
+    // Niet gokken: vraag Enable Banking zelf of de toestemming nog geldig is
+    let status = '';
+    try { status = String((await eb(`/sessions/${integ.access_token}`)).status || ''); } catch (e2: any) { status = /not.?found|404/i.test(String(e2?.raw || e2?.message)) ? 'NOT_FOUND' : ''; }
+    const gone = ['EXPIRED', 'REVOKED', 'CLOSED', 'INVALID', 'NOT_FOUND', 'CANCELLED', 'REJECTED'].includes(status.toUpperCase());
+    const rate = /RATE_LIMIT/i.test(code) || /too many|rate limit|limit .*reached|frequency/i.test(msg);
+    const nice = gone ? 'De toestemming bij Knab is verlopen of ingetrokken. Koppel Knab opnieuw.'
+      : rate ? 'Knab laat tijdelijk geen nieuwe gegevens ophalen (te vaak opgevraagd vandaag). De koppeling is nog geldig; probeer het later opnieuw.'
+      : `Ophalen bij Knab lukte niet. De koppeling zelf is nog geldig${status ? ` (status: ${status})` : ''}. Probeer het later opnieuw. Melding: ${msg}`;
+    await setState(db, { error: nice, error_kind: gone ? 'expired' : rate ? 'rate' : 'other', error_raw: (e?.raw || msg).slice(0, 500), session_status: status, error_at: new Date().toISOString() });
+    throw new HttpError(400, nice);
   }
 }
 // Vaste sleutel van een transactie: verandert niet als Knab opnieuw gekoppeld wordt

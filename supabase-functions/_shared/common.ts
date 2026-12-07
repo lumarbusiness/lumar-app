@@ -79,9 +79,10 @@ export async function ebJwt() {
   const sig = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', await ebKey(), new TextEncoder().encode(data)));
   return `${data}.${b64u(sig)}`;
 }
-export async function eb(path: string, init: { method?: string; body?: unknown } = {}) {
-  const res = await fetch(EB_API + path, { method: init.method || 'GET', headers: { Authorization: `Bearer ${await ebJwt()}`, 'Content-Type': 'application/json' }, body: init.body ? JSON.stringify(init.body) : undefined });
+export class EbError extends HttpError { code: string; raw: string; constructor(status: number, msg: string, code: string, raw: string) { super(status, msg); this.code = code; this.raw = raw; } }
+export async function eb(path: string, init: { method?: string; body?: unknown; headers?: Record<string, string> } = {}) {
+  const res = await fetch(EB_API + path, { method: init.method || 'GET', headers: { Authorization: `Bearer ${await ebJwt()}`, 'Content-Type': 'application/json', ...(init.headers || {}) }, body: init.body ? JSON.stringify(init.body) : undefined });
   const t = await res.text(); let j: any = {}; try { j = t ? JSON.parse(t) : {}; } catch { j = { message: t }; }
-  if (!res.ok) throw new HttpError(res.status === 401 || res.status === 403 ? 400 : res.status >= 500 ? 502 : 400, `Bank: ${j.message || j.detail || j.error || res.statusText}`);
+  if (!res.ok) throw new EbError(res.status === 401 || res.status === 403 ? 400 : res.status >= 500 ? 502 : 400, `Bank: ${j.message || j.detail || j.error || res.statusText}`, String(j.error || j.code || ''), t.slice(0, 600));
   return j;
 }
