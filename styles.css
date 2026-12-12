@@ -877,3 +877,17 @@ tr:hover .od-eye, tr.od-hid .od-eye { opacity: 1; }
 .mail-preview { width: min(720px, 100%); }
 .mail-preview iframe { width: 100%; height: min(78vh, 900px); border: 0; border-radius: 12px; background: #e9e4d8; }
 .mail-preview iframe { display: block; margin: 0 auto; max-width: 680px; }
+
+/* Websitefoto's: volgorde en namen */
+.wph-label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+.wph-list { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 8px; }
+.wph-list li { display: grid; grid-template-columns: 22px 64px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); cursor: grab; }
+.wph-list li.dragging { opacity: .45; }
+.wph-list li:first-child { border-color: var(--gold); }
+.wph-n { font-weight: 700; color: var(--muted); text-align: center; }
+.wph-list img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; background: var(--paper); }
+.wph-cap { min-width: 0; width: 100%; }
+.wph-btns { display: flex; gap: 4px; }
+.wph-btns .btn { min-width: 36px; padding-inline: 0; }
+.wph-add { cursor: pointer; }
+@media (max-width: 640px) { .wph-list li { grid-template-columns: 18px 52px minmax(0, 1fr); } .wph-list img { width: 52px; height: 52px; } .wph-btns { grid-column: 2 / -1; justify-content: flex-end; } }

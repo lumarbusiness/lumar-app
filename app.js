@@ -1683,10 +1683,47 @@ const slugify = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀
 const SLOT_LABEL = { front: 'Voorkant', back: 'Achterkant', side: 'Zijkant met kroon', left: 'Linkerzijde', dial: 'Wijzerplaat', clasp: 'Armband en sluiting', box: 'Doos en papieren', flaw: 'Krasjes of gebreken', v0: 'Controlefoto 1', v1: 'Controlefoto 2' };
 const SITE_URL = 'https://lumarbusiness.github.io/lumar-website/';
 
+// Vaste namen voor websitefoto's (met Engelse vertaling); eigen tekst mag ook
+const PHOTO_CAPS = [['Voorkant', 'Front'], ['Wijzerplaat', 'Dial'], ['Zijkant met kroon', 'Side with crown'], ['Linkerzijde', 'Left side'], ['Achterkant', 'Caseback'], ['Kast en lugs', 'Case and lugs'], ['Armband', 'Bracelet'], ['Sluiting', 'Clasp'], ['Om de pols', 'On the wrist'], ['Doos en papieren', 'Box and papers'], ['Krasje of gebrek', 'Scratch or flaw'], ['Uurwerk', 'Movement']];
+const capEn = nl => PHOTO_CAPS.find(([a]) => a.toLowerCase() === String(nl || '').trim().toLowerCase())?.[1];
+function photoManager(root, list) {
+  const draw = () => {
+    root.innerHTML = `${list.length ? `<ol class="wph-list">${list.map((p, i) => `<li draggable="true" data-i="${i}">
+        <span class="wph-n">${i + 1}</span><img src="${esc(p.url)}" alt="">
+        <input class="wph-cap" data-cap="${i}" value="${esc(p.nl || '')}" placeholder="${i === 0 ? 'Bijv. Voorkant' : 'Naam van de foto'}" list="dl-photocaps" aria-label="Naam van foto ${i + 1}">
+        <span class="wph-btns"><button type="button" class="btn small" data-up="${i}" ${i ? '' : 'disabled'} aria-label="Omhoog">↑</button><button type="button" class="btn small" data-down="${i}" ${i < list.length - 1 ? '' : 'disabled'} aria-label="Omlaag">↓</button><button type="button" class="btn small danger-text" data-rm="${i}" aria-label="Verwijderen">×</button></span>
+      </li>`).join('')}</ol>` : '<p class="muted small">Nog geen foto\'s.</p>'}
+      <datalist id="dl-photocaps">${PHOTO_CAPS.map(([a]) => `<option value="${a}">`).join('')}</datalist>
+      ${list.length < 8 ? `<label class="btn small wph-add">+ Foto's toevoegen<input type="file" accept="image/*" multiple hidden data-addph></label>` : ''}`;
+  };
+  root.addEventListener('click', e => {
+    const b = e.target.closest('[data-up],[data-down],[data-rm]'); if (!b) return;
+    e.preventDefault();
+    if (b.dataset.rm != null) list.splice(+b.dataset.rm, 1);
+    else { const i = +(b.dataset.up ?? b.dataset.down), j = b.dataset.up != null ? i - 1 : i + 1; [list[i], list[j]] = [list[j], list[i]]; }
+    draw();
+  });
+  root.addEventListener('input', e => { const c = e.target.closest('[data-cap]'); if (c) list[+c.dataset.cap].nl = c.value; });
+  root.addEventListener('change', e => {
+    const f = e.target.closest('[data-addph]'); if (!f) return;
+    const room = 8 - list.length, files = [...f.files];
+    if (files.length > room) toast(`Maximaal 8 foto's: ${files.length - room} ${files.length - room === 1 ? 'foto is' : "foto's zijn"} niet toegevoegd`, 'bad');
+    for (const file of files.slice(0, room)) list.push({ file, url: URL.createObjectURL(file), nl: list.length ? '' : 'Voorkant' });
+    draw();
+  });
+  let from = null;
+  root.addEventListener('dragstart', e => { const li = e.target.closest('li[data-i]'); if (li) { from = +li.dataset.i; li.classList.add('dragging'); } });
+  root.addEventListener('dragover', e => { if (from != null && e.target.closest('li[data-i]')) e.preventDefault(); });
+  root.addEventListener('drop', e => { const li = e.target.closest('li[data-i]'); if (from == null || !li) return; e.preventDefault(); const to = +li.dataset.i; const [m] = list.splice(from, 1); list.splice(to, 0, m); from = null; draw(); });
+  root.addEventListener('dragend', () => { from = null; root.querySelectorAll('.dragging').forEach(x => x.classList.remove('dragging')); });
+  draw();
+}
+
 function webForm(id) {
   const w = watchById(id); if (!w) return;
-  const photos = w.web_photos || [];
-  openForm({
+  const photos = w.web_photos || [], caps = w.web_photo_captions || [];
+  const plist = photos.map((path, i) => ({ path, url: webPhotoUrl(path), nl: caps[i]?.nl || '', en: caps[i]?.en || '' }));
+  const { dlg: wdlg } = openForm({
     eyebrow: 'Website', title: wname(w),
     intro: `Wat je hier invult komt op de website. Inkoopprijs, verkoper en marge blijven altijd privé.${photos.length ? ` Er staan nu ${photos.length} foto's online.` : ''}${w.status === 'incoming' ? `<br><b>Dit horloge is nog onderweg.</b> Zet je hem online, dan staat hij op de website met het label <b>Binnenkort</b>: bezoekers kunnen interesse tonen, maar nog niet bieden. Zodra je hem op "Op voorraad" zet, wordt hij automatisch gewoon beschikbaar.` : ''}`,
     fields: [
@@ -1702,7 +1739,7 @@ function webForm(id) {
            { name: 'chrono_url', label: 'Link naar Chrono24-advertentie', type: 'url', value: w.chrono_url, placeholder: 'https://www.chrono24.nl/…' }]),
       { name: 'web_note', label: 'Staat in onze woorden (NL)', type: 'textarea', wide: true, value: w.web_note },
       { name: 'web_note_en', label: 'Staat in onze woorden (EN)', type: 'textarea', wide: true, value: w.web_note_en, placeholder: 'Wordt automatisch vertaald uit de Nederlandse tekst', hint: 'Wordt automatisch vertaald zodra je de Nederlandse tekst wijzigt. Pas je hier zelf iets aan, dan blijft jouw tekst staan.' },
-      { name: 'photos', label: photos.length ? `Nieuwe foto's (vervangt de ${photos.length} huidige)` : "Foto's voor de website (max. 8)", type: 'file', accept: 'image/*', multiple: true, wide: true, hint: 'Volgorde: voorkant eerst. Ze worden automatisch verkleind.' },
+      { name: 'photoman', type: 'html', wide: true, html: '<span class="wph-label">Foto\'s op de website (max. 8)</span><div class="wph" data-wph></div><small>Sleep of gebruik de pijltjes voor de volgorde: de eerste foto is de hoofdfoto. De naam staat bij de foto op de productpagina (in het Engels wordt hij automatisch vertaald).</small>' },
     ],
     onSubmit: async d => {
       const patch = { web_published: d.web_published, web_reserved: d.web_reserved, web_price: d.web_price === '' ? null : n(d.web_price), web_size: d.web_size, web_movement: d.web_movement, vinted_url: w.status === 'incoming' ? w.vinted_url : d.vinted_url, chrono_url: w.status === 'incoming' ? w.chrono_url : d.chrono_url, web_note: d.web_note, web_note_en: d.web_note_en };
@@ -1715,21 +1752,30 @@ function webForm(id) {
       }
       if (!nl && !enEdited) patch.web_note_en = '';
       if (!w.web_slug) patch.web_slug = `${slugify(`${w.brand} ${w.model}`)}-${String(id).slice(0, 6)}`;
-      const files = (d.photos || []).slice(0, 8);
-      if (files.length) {
-        toast(`Foto's voorbereiden…`);
-        const blobs = [];
-        for (const f of files) blobs.push(await webPhoto(f));
-        const paths = [];
-        for (const [i, b] of blobs.entries()) { toast(`Foto's uploaden (${i + 1}/${blobs.length})…`); paths.push(await store.uploadTo('web-photos', b, `w/${id}`)); }
-        patch.web_photos = paths;
-        if (photos.length) await store.removeFrom?.('web-photos', photos).catch(() => {});
+      // Foto's: nieuwe eerst omzetten (HEIC-check), dan uploaden in de gekozen volgorde
+      const fresh = plist.filter(p => p.file);
+      if (fresh.length) toast(`Foto's voorbereiden…`);
+      for (const p of fresh) p.blob = await webPhoto(p.file);
+      let up = 0;
+      for (const p of plist) if (p.blob) { toast(`Foto's uploaden (${++up}/${fresh.length})…`); p.path = await store.uploadTo('web-photos', p.blob, `w/${id}`); }
+      // Engelse namen: vaste namen direct, eigen tekst via vertaling (alleen als die nieuw of gewijzigd is)
+      const prevCap = Object.fromEntries(photos.map((path, i) => [path, caps[i] || {}]));
+      const todo = plist.filter(p => p.nl.trim() && !capEn(p.nl) && !(prevCap[p.path]?.nl === p.nl && prevCap[p.path]?.en));
+      if (todo.length) {
+        toast('Fotonamen vertalen…');
+        for (const p of todo) { try { const r = await store.invoke('lumar-ai', { action: 'translate', text: p.nl.trim() }); p.en = String(r?.text || '').split('\n')[0].trim(); } catch { /* dan tonen we de Nederlandse naam ook in het Engels */ } }
       }
-      if (d.web_published && !(patch.web_photos || photos).length) toast('Let op: dit horloge heeft nog geen foto\'s op de website', 'bad');
+      const newPaths = plist.map(p => p.path), newCaps = plist.map(p => { const nl = p.nl.trim(); return { nl, en: nl ? (capEn(nl) || (prevCap[p.path]?.nl === p.nl && prevCap[p.path]?.en) || p.en || nl) : '' }; });
+      if (JSON.stringify(newPaths) !== JSON.stringify(photos)) patch.web_photos = newPaths;
+      if (JSON.stringify(newCaps) !== JSON.stringify(caps.slice(0, photos.length)) || patch.web_photos) patch.web_photo_captions = newCaps;
+      const removed = photos.filter(p => !newPaths.includes(p));
+      if (removed.length) await store.removeFrom?.('web-photos', removed).catch(() => {});
+      if (d.web_published && !newPaths.length) toast('Let op: dit horloge heeft nog geen foto\'s op de website', 'bad');
       await store.update('watches', id, { ...patch, history: hist(w, d.web_published ? (w.web_published ? 'Website bijgewerkt' : 'Online gezet op de website') : (w.web_published ? 'Van de website gehaald' : 'Websitegegevens opgeslagen')) });
       toast(d.web_published ? 'Staat online' : 'Opgeslagen');
     },
   });
+  photoManager($('[data-wph]', wdlg), plist);
 }
 
 // ───── Mail vanuit de app ─────
@@ -2493,11 +2539,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 54;
-const APP_BUILD = '2026-12-07';
+const APP_VERSION = 55;
+const APP_BUILD = '2026-12-12';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [55, '2026-12-12', 'Websitefoto\'s: volgorde aanpassen (slepen of pijltjes), per foto een naam (staat op de productpagina, ook in het Engels), losse foto\'s toevoegen of verwijderen.'],
   [54, '2026-12-07', 'Knab: geen onterechte melding "toestemming verlopen" meer. De app vraagt nu aan de bank of de koppeling nog geldig is en laat bij een tijdelijke storing gewoon opnieuw proberen.'],
   [53, '2026-12-04', 'Alle mails vanuit de app in de nieuwe LUMAR-huisstijl (bod, afwijzing, vervolgstappen, betaling, biedingen, zoekopdrachten), met voorbeeld voor het versturen.'],
   [52, '2026-12-04', 'Nieuw app-logo: wijzerplaat met gefacetteerde gouden wijzers die samen de L vormen.'],
