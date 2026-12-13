@@ -57,6 +57,8 @@ export function marginVat(w, settings) {
   return margin > 0 ? round2(margin * rate / (100 + rate)) : 0;
 }
 
+// Datum dat het horloge echt binnen was (pas vanaf dan tellen de dagen in bezit)
+export const arrivedDate = w => w?.arrived_date || ((w?.history || []).find(h => /^Binnengekomen/.test(h.text || ''))?.date) || (w && w.status !== 'incoming' ? w.purchase_date : null) || null;
 export const watchProfit = (w, settings) =>
   round2(n(w.sale_price) - n(w.sale_costs) - n(w.total_cost) - marginVat(w, settings));
 
@@ -331,7 +333,7 @@ export function groupSold(state, key, { from = '', to = '' } = {}) {
     const k = (typeof key === 'function' ? key(w) : w[key]) || 'Onbekend';
     const g = map.get(k) || { name: k, count: 0, revenue: 0, profit: 0, days: 0 };
     g.count++; g.revenue += n(w.sale_price); g.profit += watchProfit(w, s);
-    g.days += w.purchase_date && w.sale_date ? daysBetween(w.purchase_date, w.sale_date) : 0;
+    g.days += arrivedDate(w) && w.sale_date ? Math.max(0, daysBetween(arrivedDate(w), w.sale_date)) : 0;
     map.set(k, g);
   }
   return [...map.values()].map(g => ({ ...g, revenue: round2(g.revenue), profit: round2(g.profit), avgDays: Math.round(g.days / g.count) }))

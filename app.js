@@ -5,7 +5,7 @@ import {
   watchProfit, calc, bankBalance, pendingPayments, partnerCapital, actionItems, daysBetween, monthlyResults,
   quarterlyVat, groupSold, linkedReturnCosts, toCsv, inPeriod, customerReturns, capitalizedSum, purchaseAmount,
   vatOwed, reconcile, receiptRecords, missingReceipts, MANUAL_BANK_TYPES,
-  vatReturn, quarterOf, vatRef, incomeTax, taxPot, taxYear, hoursByPerson, isOfficial, vatOn,
+  vatReturn, quarterOf, vatRef, incomeTax, taxPot, taxYear, hoursByPerson, isOfficial, vatOn, arrivedDate,
 } from './logic.js';
 
 // ───────────── Hulpjes ─────────────
@@ -23,7 +23,13 @@ const watchById = id => S().watches.find(w => w.id === id);
 const wname = w => w ? `${w.brand} ${w.model}` : 'Onbekend horloge';
 const partners = () => S().settings.partners || ['Luuk', 'Marijn'];
 const signed = v => `<b class="${n(v) < 0 ? 'bad' : 'good'}">${euro(v)}</b>`;
-const hist = (w, text, date = today()) => [...(w?.history || []), { date, text, by: store.user?.name || '' }];
+const hist = (w, text, date = today()) => {
+  const h = [...(w?.history || [])], by = store.user?.name || '', last = h[h.length - 1];
+  if (last && last.text === text && last.date === date && (last.by || '') === by) { h[h.length - 1] = { ...last, n: (last.n || 1) + 1 }; return h; }
+  return [...h, { date, text, by }];
+};
+// Geschiedenis rustig tonen: gelijke regels achter elkaar (zelfde dag, tekst en persoon) samenvoegen
+const histGroups = list => list.reduce((out, h) => { const p = out[out.length - 1]; if (p && p.text === h.text && p.date === h.date && (p.by || '') === (h.by || '')) p.n += (h.n || 1); else out.push({ ...h, n: h.n || 1 }); return out; }, []);
 const statusChip = s => `<span class="chip st-${s}">${STATUS[s] || s}</span>`;
 const options = (list, sel) => list.map(o => {
   const [v, l] = Array.isArray(o) ? o : [o, o];
@@ -732,11 +738,18 @@ function editExpenseForm(id) {
 }
 
 // Horloge-acties
-async function markArrived(id) {
+function markArrived(id) {
   const w = watchById(id);
   const back = w.status === 'customer_returning';
-  await store.update('watches', id, { status: 'in_stock', history: hist(w, back ? 'Retour van klant ontvangen' : 'Binnengekomen') });
-  toast(`${wname(w)} staat op voorraad`); render(); if ($('dialog.detail')) { $('dialog.detail').close(); watchDetail(id); }
+  openForm({ eyebrow: back ? 'Retour ontvangen' : 'Binnengekomen', title: wname(w), submit: 'Op voorraad zetten',
+    intro: back ? '' : 'Vanaf deze datum tellen de dagen in bezit.',
+    fields: [{ name: 'date', label: back ? 'Terug ontvangen op' : 'Binnengekomen op', type: 'date', value: today(), required: true }],
+    onSubmit: async d => {
+      if (d.date > today()) { toast('Die datum ligt in de toekomst', 'bad'); return false; }
+      if (!back && w.purchase_date && d.date < w.purchase_date) { toast('Binnengekomen kan niet vóór de inkoopdatum', 'bad'); return false; }
+      await store.update('watches', id, { status: 'in_stock', ...(back ? {} : { arrived_date: d.date }), history: hist(w, back ? 'Retour van klant ontvangen' : 'Binnengekomen', d.date) });
+      toast(`${wname(w)} staat op voorraad`); if ($('dialog.detail')) { $('dialog.detail').close(); watchDetail(id); }
+    } });
 }
 
 function editWatchForm(id) {
@@ -757,6 +770,7 @@ function editWatchForm(id) {
       { name: 'estimated_value', label: 'Geschatte waarde (€)', type: 'money', value: w.estimated_value },
       { type: 'section', label: 'Inkoop' },
       { name: 'purchase_date', label: 'Inkoopdatum', type: 'date', value: w.purchase_date },
+      ...(w.status === 'incoming' ? [] : [{ name: 'arrived_date', label: 'Binnengekomen op', type: 'date', value: arrivedDate(w), hint: 'Vanaf deze datum tellen de dagen in bezit.' }]),
       { name: 'purchase_platform', label: 'Platform', type: 'select', value: w.purchase_platform, options: PLATFORMS },
       { name: 'seller', label: 'Verkoper', value: w.seller },
       { name: 'purchase_price', label: 'Inkoopprijs (€)', type: 'money', value: w.purchase_price },
@@ -784,6 +798,16 @@ function editWatchForm(id) {
       if (d.photo) patch.photo_path = await uploadPhoto(d.photo);
       if (d.receipt) patch.receipt_path = await uploadReceipt(d.receipt);
       if (!eqMoney(patch.total_cost, w.total_cost)) patch.history = hist(w, `Kostprijs aangepast van ${euro(w.total_cost)} naar ${euro(patch.total_cost)}`);
+      if ('arrived_date' in patch) {
+        patch.arrived_date = patch.arrived_date || null;
+        if (patch.arrived_date && patch.purchase_date && patch.arrived_date < patch.purchase_date) { toast('Binnengekomen kan niet vóór de inkoopdatum', 'bad'); return false; }
+        // de regel "Binnengekomen" in de geschiedenis meeschuiven naar de nieuwe datum
+        if (patch.arrived_date && patch.arrived_date !== arrivedDate(w)) {
+          const h = (patch.history || w.history || []).map(x => ({ ...x })); const i = h.findIndex(x => /^Binnengekomen/.test(x.text || ''));
+          if (i >= 0) h[i].date = patch.arrived_date; else h.push({ date: patch.arrived_date, text: 'Binnengekomen', by: store.user?.name || '' });
+          patch.history = h.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+        }
+      }
       await store.update('watches', id, patch);
       // Gekoppelde bankmutaties en bundel meenemen
       const pe = S().bank_entries.find(e => e.reference_id === `purchase:${id}`);
@@ -1065,7 +1089,7 @@ async function watchDetail(id) {
   const w = watchById(id); if (!w) return;
   const s = S().settings;
   const batch = w.batch_id && S().purchase_batches.find(b => b.id === w.batch_id);
-  const days = w.purchase_date ? daysBetween(w.purchase_date, w.sale_date || today()) : null;
+  const arr = arrivedDate(w), days = arr ? Math.max(0, daysBetween(arr, w.sale_date || today())) : null;
   const cap = capitalizedSum(S(), id), crs = customerReturns(w);
   const row = (l, v) => v === null || v === undefined || v === '' ? '' : `<div class="kv"><span>${l}</span><b>${v}</b></div>`;
   const acts = [];
@@ -1086,8 +1110,8 @@ async function watchDetail(id) {
         ${row('Datum', fdate(w.purchase_date))}${row('Platform', esc(w.purchase_platform))}${row('Verkoper', esc(w.seller))}
         ${row('Inkoopprijs', euro(w.purchase_price))}${row(batch ? 'Aandeel bundelkosten' : 'Extra kosten bij inkoop', euro(n(w.extra_costs) - cap))}${cap ? row('Kosten achteraf', `<button class="link" data-go="financien/expenses">${euro(cap)}</button>`) : ''}${row('Kostprijs', `<span class="big-num">${euro(w.total_cost)}</span>`)}
         ${row('Betaling', { paid: 'Betaald', pending: 'Nog te betalen', private: `Privé · ${esc(w.purchase_paid_by)}`, batch: batch ? `Via bundel (${batch.payment_status === 'pending' ? 'nog te betalen' : 'betaald'})` : 'Bundel' }[w.purchase_payment])}
-        ${ACTIVE.includes(w.status) ? row('Geschatte waarde', w.estimated_value ? euro(w.estimated_value) : '—') + row('Dagen in bezit', days) : ''}
-        ${w.status === 'sold' ? `<h3>Verkoop</h3>${row('Datum', fdate(w.sale_date))}${row('Platform', esc(w.sale_platform))}${row('Koper', esc(w.buyer))}${row('Verkoopprijs', euro(w.sale_price))}${row('Verkoopkosten', euro(w.sale_costs))}${vatOn(s) && w.vat_scheme === 'margin' ? row('Btw (marge)', euro(marginVat(w, s))) : ''}${row('Winst', signed(watchProfit(w, s)))}${row('Doorlooptijd', `${days} dagen`)}${row('Betaling', w.sale_payment === 'pending' ? 'Nog te ontvangen' : 'Ontvangen')}` : ''}
+        ${ACTIVE.includes(w.status) ? row('Geschatte waarde', w.estimated_value ? euro(w.estimated_value) : '—') + row('Binnengekomen', arr ? fdate(arr) : 'Nog onderweg') + row('Dagen in bezit', days ?? '—') : ''}
+        ${w.status === 'sold' ? `<h3>Verkoop</h3>${row('Datum', fdate(w.sale_date))}${row('Platform', esc(w.sale_platform))}${row('Koper', esc(w.buyer))}${row('Verkoopprijs', euro(w.sale_price))}${row('Verkoopkosten', euro(w.sale_costs))}${vatOn(s) && w.vat_scheme === 'margin' ? row('Btw (marge)', euro(marginVat(w, s))) : ''}${row('Winst', signed(watchProfit(w, s)))}${row('Doorlooptijd', days == null ? '—' : `${days} dagen`)}${row('Betaling', w.sale_payment === 'pending' ? 'Nog te ontvangen' : 'Ontvangen')}` : ''}
         ${w.supplier_return ? `<h3>Retour naar verkoper</h3>${row('Datum', fdate(w.supplier_return.date))}${row('Terugbetaling', euro(w.supplier_return.refund))}${row('Status', w.supplier_return.payment === 'pending' ? 'Nog te ontvangen' : 'Ontvangen')}` : ''}
         ${crs.length ? `<h3>Retouren van klanten</h3>${crs.map(r => row(`${fdate(r.date)}${r.reason ? ' · ' + esc(r.reason) : ''}`, `${euro(r.received)} ontvangen · ${euro(r.amount)} terug${r.payment === 'pending' ? ' (open)' : ''}`)).join('')}` : ''}
         ${w.write_off ? `<h3>Afschrijving</h3>${row('Datum', fdate(w.write_off.date))}${row('Bedrag', euro(w.total_cost))}${row('Reden', esc(w.write_off.reason))}` : ''}
@@ -1100,7 +1124,7 @@ async function watchDetail(id) {
           <button class="btn small" data-action="post" data-watch="${id}">＋ Post</button><button class="btn small" data-action="task" data-watch="${id}">＋ Taak</button></div>
       </div>
     </div>
-    ${(w.history || []).length ? `<h3>Geschiedenis</h3><ol class="timeline">${[...w.history].reverse().map(h => `<li><span>${fdate(h.date)}</span>${esc(h.text)}${h.by ? ` <em>· ${esc(h.by)}</em>` : ''}</li>`).join('')}</ol>` : ''}
+    ${(w.history || []).length ? `<h3>Geschiedenis</h3><ol class="timeline">${histGroups(w.history).reverse().map(h => `<li><span>${fdate(h.date)}</span>${esc(h.text)}${h.n > 1 ? ` <small class="muted">(${h.n}×)</small>` : ''}${h.by ? ` <em>· ${esc(h.by)}</em>` : ''}</li>`).join('')}</ol>` : ''}
     <footer class="actions">${acts.join('')}</footer>
   </div>`, 'detail');
   loadPhotos(dlg);
@@ -1175,12 +1199,12 @@ const pages = {
       <div class="toolbar"><input class="search" id="stockSearch" placeholder="Zoek op merk, model, referentie…" value="${esc(ui.stockSearch)}">
         <div class="tabs">${filters.map(([k, l]) => `<button class="${ui.stockFilter === k ? 'on' : ''}" data-filter="${k}">${l} <small>${count(k)}</small></button>`).join('')}</div></div>
       ${list.length ? `<div class="watch-grid">${list.map(w => {
-        const days = w.purchase_date ? daysBetween(w.purchase_date, w.sale_date || today()) : 0;
+        const arr = arrivedDate(w), days = arr ? Math.max(0, daysBetween(arr, w.sale_date || today())) : null;
         return `<article class="watch" data-action="watch" data-id="${w.id}">
           <div class="photo" data-photo="${esc(w.photo_path || '')}"><span>${esc(w.brand[0])}</span>${statusChip(w.status)}</div>
           <div class="watch-body"><small class="muted">${esc(w.reference || '—')}</small><h3>${esc(w.brand)} <span>${esc(w.model)}</span></h3>
           <div class="watch-nums">${w.status === 'sold' ? `<div><small>Verkocht</small><b>${euro(w.sale_price)}</b></div><div><small>Winst</small>${signed(watchProfit(w, st.settings))}</div>` : `<div><small>Kostprijs</small><b>${euro(w.total_cost)}</b></div><div><small>Geschat</small><b>${w.estimated_value ? euro(w.estimated_value) : '—'}</b></div>`}</div>
-          <small class="muted">${days} dagen${w.purchase_platform ? ' · ' + esc(w.purchase_platform) : ''}</small></div></article>`;
+          <small class="muted">${days == null ? 'onderweg' : `${days} ${days === 1 ? 'dag' : 'dagen'}`}${w.purchase_platform ? ' · ' + esc(w.purchase_platform) : ''}</small></div></article>`;
       }).join('')}</div>` : empty(st.watches.length ? 'Geen horloges gevonden met dit filter.' : 'Nog geen horloges in de voorraad.', '<button class="btn primary" data-action="purchase">＋ Eerste inkoop</button>')}`;
   },
 
@@ -2539,11 +2563,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 55;
-const APP_BUILD = '2026-12-12';
+const APP_VERSION = 56;
+const APP_BUILD = '2026-12-13';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [56, '2026-12-13', 'Geschiedenis van een horloge is rustiger (herhalingen samengevoegd). Datum van binnenkomst kiezen en achteraf aanpassen; dagen in bezit tellen pas vanaf binnenkomst.'],
   [55, '2026-12-12', 'Websitefoto\'s: volgorde aanpassen (slepen of pijltjes), per foto een naam (staat op de productpagina, ook in het Engels), losse foto\'s toevoegen of verwijderen.'],
   [54, '2026-12-07', 'Knab: geen onterechte melding "toestemming verlopen" meer. De app vraagt nu aan de bank of de koppeling nog geldig is en laat bij een tijdelijke storing gewoon opnieuw proberen.'],
   [53, '2026-12-04', 'Alle mails vanuit de app in de nieuwe LUMAR-huisstijl (bod, afwijzing, vervolgstappen, betaling, biedingen, zoekopdrachten), met voorbeeld voor het versturen.'],

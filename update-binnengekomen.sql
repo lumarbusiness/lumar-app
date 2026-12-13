@@ -1,0 +1,1 @@
+-- Uitgevoerd op 2026-12-13: alter table public.watches add column if not exists arrived_date date;
