@@ -401,7 +401,7 @@ function knabCard() {
   return `<section class="card"><div class="card-head"><h2>Knab-rekening</h2><div class="row-actions"><button class="btn small" data-action="bank-sync" ${bankSyncing ? 'disabled' : ''}>${bankSyncing ? 'Bezig…' : '↻ Nu ophalen'}</button></div></div>
     ${bs.error ? `<div class="banner warn">${esc(bs.error)} ${bs.error_kind === 'expired' ? '<button class="btn small" data-action="bank-connect">Opnieuw koppelen</button>' : '<button class="btn small" data-action="bank-sync">Opnieuw proberen</button>'}</div>` : ''}
     ${days !== null && days <= 14 ? `<div class="banner warn">De toestemming bij Knab verloopt ${days <= 0 ? 'vandaag' : `over ${days} ${days === 1 ? 'dag' : 'dagen'}`}. Klik op <b>Opnieuw koppelen</b> en keur het goed bij Knab. <button class="btn small" data-action="bank-connect">Opnieuw koppelen</button></div>` : ''}
-    <section class="stats">${stat('Saldo bij Knab', bs.balance == null ? '—' : euro(bs.balance), bs.balance_date ? `stand ${fdate(String(bs.balance_date).slice(0, 10))}` : '')}${stat('Saldo volgens de app', euro(appBal))}${stat('Verschil', diff === null ? '—' : ok ? '<span class="good">✓ Klopt</span>' : signed(diff), diff !== null && !ok ? 'verwerk de transacties hieronder' : '')}${stat('Te verwerken', String(open.length))}</section>
+    <section class="stats">${stat('Saldo bij Knab', bs.balance == null ? '—' : euro(bs.balance), bs.balance_date ? `stand ${fdate(String(bs.balance_date).slice(0, 10))}` : '', '', () => sLines([['Rekening', esc(x.account || 'Knab')], ['Laatst opgehaald', fdt(bs.last_sync)], bs.valid_until && ['Toestemming tot', fdate(String(bs.valid_until).slice(0, 10))]]) + sHead('Laatste Knab-transacties') + sList(bankTxs().slice().sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 10).map(t => sItem(esc(t.counterparty || (t.amount > 0 ? 'Bijschrijving' : 'Afschrijving')), `${fdate(t.date)}${t.matched ? ' · verwerkt' : ' · nog te verwerken'}`, signed(t.amount))), 'Nog geen transacties opgehaald.'))}${stat('Saldo volgens de app', euro(appBal), '', '', () => bankInfo(st, appBal, 0, 0))}${stat('Verschil', diff === null ? '—' : ok ? '<span class="good">✓ Klopt</span>' : signed(diff), diff !== null && !ok ? 'verwerk de transacties hieronder' : '', '', () => sLines([['Saldo bij Knab', bs.balance == null ? '—' : euro(bs.balance)], ['Saldo volgens de app', euro(appBal)], ['Verschil', diff === null ? '—' : signed(diff), 'total']]) + `<p class="muted small">${ok ? 'De app en Knab zijn het eens.' : `Er staan ${open.length} Knab-transacties nog niet in de app. Als je die verwerkt, verdwijnt het verschil meestal vanzelf.`}</p>`)}${stat('Te verwerken', String(open.length), '', '', () => sList(open.map(t => sItem(esc(t.counterparty || (t.amount > 0 ? 'Bijschrijving' : 'Afschrijving')), `${fdate(t.date)}${t.description ? ` · ${esc(t.description.slice(0, 60))}` : ''}`, signed(t.amount))), 'Alles is verwerkt.'))}</section>
     <p class="muted small">${esc(x.account || 'Knab')} · laatst opgehaald ${fdt(bs.last_sync)}${bs.valid_until ? ` · toestemming tot ${fdate(String(bs.valid_until).slice(0, 10))}` : ''}</p>
     ${open.length ? `<ul class="list banktx">${show.map(txRow).join('')}</ul>${open.length > show.length ? `<button class="link" data-action="bank-all">Toon alle ${open.length}</button>` : ''}` : empty(bankTxs().length ? 'Alle Knab-transacties zijn verwerkt.' : 'Nog geen transacties opgehaald. Klik op ↻ Nu ophalen.')}
   </section>`;
@@ -1111,7 +1111,7 @@ async function watchDetail(id) {
         ${row('Inkoopprijs', euro(w.purchase_price))}${row(batch ? 'Aandeel bundelkosten' : 'Extra kosten bij inkoop', euro(n(w.extra_costs) - cap))}${cap ? row('Kosten achteraf', `<button class="link" data-go="financien/expenses">${euro(cap)}</button>`) : ''}${row('Kostprijs', `<span class="big-num">${euro(w.total_cost)}</span>`)}
         ${row('Betaling', { paid: 'Betaald', pending: 'Nog te betalen', private: `Privé · ${esc(w.purchase_paid_by)}`, batch: batch ? `Via bundel (${batch.payment_status === 'pending' ? 'nog te betalen' : 'betaald'})` : 'Bundel' }[w.purchase_payment])}
         ${ACTIVE.includes(w.status) ? row('Geschatte waarde', w.estimated_value ? euro(w.estimated_value) : '—') + row('Binnengekomen', arr ? fdate(arr) : 'Nog onderweg') + row('Dagen in bezit', days ?? '—') : ''}
-        ${w.status === 'sold' ? `<h3>Verkoop</h3>${row('Datum', fdate(w.sale_date))}${row('Platform', esc(w.sale_platform))}${row('Koper', esc(w.buyer))}${row('Verkoopprijs', euro(w.sale_price))}${row('Verkoopkosten', euro(w.sale_costs))}${vatOn(s) && w.vat_scheme === 'margin' ? row('Btw (marge)', euro(marginVat(w, s))) : ''}${row('Winst', signed(watchProfit(w, s)))}${row('Doorlooptijd', days == null ? '—' : `${days} dagen`)}${row('Betaling', w.sale_payment === 'pending' ? 'Nog te ontvangen' : 'Ontvangen')}` : ''}
+        ${w.status === 'sold' ? `<h3>Verkoop</h3>${row('Datum', fdate(w.sale_date))}${row('Platform', esc(w.sale_platform))}${row('Koper', esc(w.buyer))}${row('Verkoopprijs', euro(w.sale_price))}${row('Marge', `${signed(marginOf(w))} <small class="muted">verkoop − inkoopprijs</small>`)}${row('Verkoopkosten', euro(w.sale_costs))}${vatOn(s) && w.vat_scheme === 'margin' ? row('Btw (marge)', euro(marginVat(w, s))) : ''}${row('Winst', signed(watchProfit(w, s)))}${row('Doorlooptijd', days == null ? '—' : `${days} dagen`)}${row('Betaling', w.sale_payment === 'pending' ? 'Nog te ontvangen' : 'Ontvangen')}` : ''}
         ${w.supplier_return ? `<h3>Retour naar verkoper</h3>${row('Datum', fdate(w.supplier_return.date))}${row('Terugbetaling', euro(w.supplier_return.refund))}${row('Status', w.supplier_return.payment === 'pending' ? 'Nog te ontvangen' : 'Ontvangen')}` : ''}
         ${crs.length ? `<h3>Retouren van klanten</h3>${crs.map(r => row(`${fdate(r.date)}${r.reason ? ' · ' + esc(r.reason) : ''}`, `${euro(r.received)} ontvangen · ${euro(r.amount)} terug${r.payment === 'pending' ? ' (open)' : ''}`)).join('')}` : ''}
         ${w.write_off ? `<h3>Afschrijving</h3>${row('Datum', fdate(w.write_off.date))}${row('Bedrag', euro(w.total_cost))}${row('Reden', esc(w.write_off.reason))}` : ''}
@@ -1140,7 +1140,60 @@ async function loadPhotos(root = document) {
 
 // ───────────── Pagina's ─────────────
 const head = (title, sub = '', actions = '') => `<header class="page-head"><div><h1>${title}</h1>${sub ? `<p class="muted">${sub}</p>` : ''}</div><div class="head-actions">${actions}</div></header>`;
-const stat = (label, value, sub = '', action = '') => `<div class="stat" ${action}><span>${label}</span><strong>${value}</strong>${sub ? `<small>${sub}</small>` : ''}</div>`;
+// Cijferboxen: elke box opent een venster met de opbouw (info = functie die de inhoud maakt)
+const statReg = new Map(); let statSeq = 0;
+const stat = (label, value, sub = '', action = '', info = null) => {
+  const id = `s${++statSeq}`, go = /data-go="([^"]+)"/.exec(action)?.[1] || '';
+  statReg.set(id, { label, value, sub, go, info });
+  return `<button type="button" class="stat" data-stat="${id}" aria-haspopup="dialog"><span>${label}</span><strong>${value}</strong>${sub ? `<small>${sub}</small>` : ''}</button>`;
+};
+const kpi = (go, label, value, sub, info) => {
+  const id = `s${++statSeq}`;
+  statReg.set(id, { label, value, sub, go, info });
+  return `<button type="button" class="kpi" data-stat="${id}" aria-haspopup="dialog"><span>${label}</span><b>${value}</b><small>${sub}</small></button>`;
+};
+const GO_NAMES = { reports: 'Rapportages', stock: 'Voorraad', bank: 'Bank', 'financien/bank': 'Bank', 'financien/vat': 'Btw', 'financien/expenses': 'Uitgaven', voorraad: 'Voorraad', financien: 'Financiën', taken: 'Takenbord' };
+function openStat(id) {
+  const s = statReg.get(id); if (!s) return;
+  let body = '';
+  try { body = typeof s.info === 'function' ? s.info() : (s.info || ''); } catch (err) { console.error(err); body = '<p class="muted">De details konden niet worden geladen.</p>'; }
+  const dlg = openDialog(`<div class="modal-body stat-modal"><header><div><p class="eyebrow">${s.label}</p><div class="stat-modal-val">${s.value}</div>${s.sub ? `<small class="muted">${s.sub}</small>` : ''}</div><button type="button" class="x" data-close aria-label="Sluiten">×</button></header>
+    ${body || '<p class="muted">Hier is geen verdere opbouw van.</p>'}
+    <footer>${s.go ? `<button type="button" class="btn" data-go="${s.go}">Naar ${GO_NAMES[s.go] || 'pagina'} ›</button>` : ''}<button type="button" class="btn primary" data-close>Sluiten</button></footer></div>`, 'stat-dlg');
+  loadPhotos(dlg);
+  dlg.addEventListener('click', e => { if (e.target.closest('[data-action]')) setTimeout(() => dlg.open && dlg.close(), 0); });
+}
+// Bouwstenen voor de inhoud van zo'n venster
+const sLines = rows => `<div class="statement">${rows.filter(Boolean).map(([l, v, cls = '']) => `<div class="statement-row ${cls}"><span>${l}</span><b>${v}</b></div>`).join('')}</div>`;
+const sHead = t => `<h3 class="stat-sub">${t}</h3>`;
+const sList = (rows, none = 'Niets om te tonen.') => rows.length ? `<ul class="list">${rows.slice(0, 60).join('')}</ul>${rows.length > 60 ? `<p class="muted small">En nog ${rows.length - 60} meer.</p>` : ''}` : `<p class="muted">${none}</p>`;
+const sWatch = (w, right, sub = '') => `<li data-action="watch" data-id="${w.id}"><div><b>${esc(wname(w))}</b><small>${sub}</small></div><span>${right}</span></li>`;
+const sItem = (title, sub, right, attrs = '') => `<li ${attrs}><div><b>${title}</b><small>${sub}</small></div><span>${right}</span></li>`;
+const marginOf = w => round2(n(w.sale_price) - n(w.purchase_price));
+function resultLines(c, s) {
+  return sLines([
+    ['Omzet', euro(c.revenue)],
+    vatOn(s) && ['Btw margeregeling', `− ${euro(c.vat)}`],
+    vatOn(s) && ['Netto-omzet', euro(c.netRevenue), 'sub'],
+    ['Inkoopwaarde verkochte horloges', `− ${euro(c.cogs)}`],
+    ['Verkoopkosten', `− ${euro(c.saleCosts)}`],
+    ['Brutowinst', euro(c.grossProfit - c.saleCosts), 'sub'],
+    ['Bedrijfskosten', `− ${euro(c.expenses)}`],
+    c.writeOff && ['Afschrijvingen', `− ${euro(c.writeOff)}`],
+    c.returnResult && ['Resultaat retouren naar verkoper', euro(c.returnResult)],
+    c.customerReturnResult && ['Resultaat retouren van klanten', euro(c.customerReturnResult)],
+    c.otherIncome && ['Overige opbrengsten', euro(c.otherIncome)],
+    c.corrections && ['Kasverschillen (saldocorrecties)', euro(c.corrections)],
+    ['Nettowinst', signed(c.result), 'total'],
+  ]);
+}
+const pendRow = p => sItem(esc(p.description), `${p.direction === 'in' ? 'Te ontvangen' : 'Te betalen'} · ${fdate(p.date)}`, `<span class="${p.direction === 'in' ? 'good' : 'bad'}">${p.direction === 'in' ? '+' : '−'}${euro(p.amount)}</span>`, p.watchId ? `data-action="watch" data-id="${p.watchId}"` : 'data-go="bank"');
+const pendInfo = (pend, dir = '') => { const l = dir ? pend.filter(p => p.direction === dir) : pend; return sList(l.map(pendRow), 'Niets openstaand.'); };
+function bankInfo(st, bal, recv, pay) {
+  const last = [...st.bank_entries].sort((a, b) => b.date.localeCompare(a.date) || String(b.created_at).localeCompare(String(a.created_at))).slice(0, 10);
+  return sLines([['Saldo nu', euro(bal)], ['+ Te ontvangen', euro(recv)], ['− Te betalen', euro(pay)], ['Verwacht saldo', euro(bal + recv - pay), 'total']])
+    + sHead('Laatste mutaties') + sList(last.map(e => sItem(esc(e.description), `${fdate(e.date)} · ${BANK_TYPES[e.type] || e.type}`, signed(e.amount), `data-action="bank-open" data-id="${e.id}"`)), 'Nog geen mutaties.');
+}
 const empty = (text, action = '') => `<div class="empty"><p>${text}</p>${action}</div>`;
 
 function barChart(data) {
@@ -1171,10 +1224,10 @@ const pages = {
     return head('Financieel overzicht', `Stand van zaken ${y.label}${isOfficial(st.settings) ? '' : ' · nog geen officieel bedrijf: zonder btw en inkomstenbelasting'}`) + `
       <a class="check-banner ${rc.ok ? 'ok' : 'bad'}" data-go="financien/check">${rc.ok ? '✓ De boekhouding sluit: bank, voorraad, openstaande posten en resultaat kloppen met elkaar.' : `⚠︎ De controle vond ${rc.issues.length} ${rc.issues.length === 1 ? 'punt' : 'punten'} om na te kijken.`} <span>Controle ›</span></a>
       <section class="stats">
-        ${stat(`Resultaat ${y.label}`, signed(c.result), `${c.soldCount} verkocht · omzet ${euro(c.revenue)}`, 'data-go="reports"')}
-        ${stat('Voorraad', euro(all.stock), `${all.stockCount} ${all.stockCount === 1 ? 'horloge' : 'horloges'} · geschat ${euro(all.stockEstimated)}`, 'data-go="stock"')}
-        ${stat('Banksaldo', euro(bal), `verwacht ${euro(bal + recv - pay)}`, 'data-go="bank"')}
-        ${stat('Openstaand', `<span class="good">+${euro(recv)}</span> <span class="bad">−${euro(pay)}</span>`, `te ontvangen / te betalen${vatOn(st.settings) ? ` · btw af te dragen ${euro(owed)}` : ''}`, 'data-go="bank"')}
+        ${stat(`Resultaat ${y.label}`, signed(c.result), `${c.soldCount} verkocht · omzet ${euro(c.revenue)}`, 'data-go="reports"', () => resultLines(c, st.settings))}
+        ${stat('Voorraad', euro(all.stock), `${all.stockCount} ${all.stockCount === 1 ? 'horloge' : 'horloges'} · geschat ${euro(all.stockEstimated)}`, 'data-go="stock"', () => sLines([['Kostprijs voorraad', euro(all.stock)], ['Geschatte waarde', euro(all.stockEstimated)], ['Verwachte meerwaarde', signed(all.stockEstimated - all.stock), 'sub']]) + sHead('Horloges') + sList(st.watches.filter(w => ACTIVE.includes(w.status)).sort((a, b) => n(b.total_cost) - n(a.total_cost)).map(w => sWatch(w, euro(w.total_cost), `${STATUS[w.status] || w.status}${w.estimated_value ? ` · geschat ${euro(w.estimated_value)}` : ''}`)), 'Geen horloges op voorraad.'))}
+        ${stat('Banksaldo', euro(bal), `verwacht ${euro(bal + recv - pay)}`, 'data-go="bank"', () => bankInfo(st, bal, recv, pay))}
+        ${stat('Openstaand', `<span class="good">+${euro(recv)}</span> <span class="bad">−${euro(pay)}</span>`, `te ontvangen / te betalen${vatOn(st.settings) ? ` · btw af te dragen ${euro(owed)}` : ''}`, 'data-go="bank"', () => pendInfo(pend))}
       </section>
       <section class="cols">
         <div class="card"><div class="card-head"><h2>Actie nodig</h2><span class="badge">${acts.length}</span></div>
@@ -1221,7 +1274,7 @@ const pages = {
     const models = group(list, w => `${w.brand} ${w.model}`).map(([name, ws]) => { const sold = ws.filter(w => w.status === 'sold'); return { name, ws, sold, min: Math.min(...ws.map(w => n(w.total_cost))), max: Math.max(...ws.map(w => n(w.total_cost))) }; }).sort((a, b) => b.ws.length - a.ws.length || a.name.localeCompare(b.name));
     const statusOf = w => statusChip(w.status) + (w.batch_id ? ' <span class="chip">bundel</span>' : '');
     return head('Inkopen', `${list.length} ${list.length === 1 ? 'horloge' : 'horloges'} ingekocht · ${r.label}`, `<input class="search small" id="purchSearch" placeholder="Zoek merk, model, leverancier…" value="${esc(ui.purchQ || '')}">${periodSelect(ui.purchPeriod || 'year', 'purchPeriod')}<button class="btn" data-action="scan-receipt">✨ Bon scannen</button><button class="btn primary" data-action="purchase">＋ Inkoop</button>`) + `
-      <section class="stats">${stat('Ingekocht', String(list.length), (k => `${k} ${k === 1 ? 'bestelling' : 'bestellingen'}`)(new Set(list.map(w => w.batch_id || w.id)).size))}${stat('Totale kostprijs', euro(sum(list, w => w.total_cost)), `waarvan ${euro(sum(list, w => w.extra_costs))} extra kosten`)}${stat('Gem. kostprijs', list.length ? euro(avg(list, w => w.total_cost)) : '—', 'per horloge')}${stat('Leveranciers / verkopers', String(suppliers.length), suppliers[0] ? `meest: ${esc(suppliers[0].name)}` : '')}</section>
+      <section class="stats">${stat('Ingekocht', String(list.length), (k => `${k} ${k === 1 ? 'bestelling' : 'bestellingen'}`)(new Set(list.map(w => w.batch_id || w.id)).size), '', () => sList(list.map(w => sWatch(w, euro(w.total_cost), `${fdate(w.purchase_date)} · ${esc(who(w))}`)), 'Nog geen inkopen in deze periode.'))}${stat('Totale kostprijs', euro(sum(list, w => w.total_cost)), `waarvan ${euro(sum(list, w => w.extra_costs))} extra kosten`, '', () => sLines([['Inkoopprijzen', euro(sum(list, w => w.purchase_price))], ['Extra kosten bij inkoop', euro(sum(list, w => w.extra_costs))], (k => k > 0.004 && ['Kosten achteraf (reparatie e.d.)', euro(k)])(sum(list, w => w.total_cost) - sum(list, w => w.purchase_price) - sum(list, w => w.extra_costs)), ['Totale kostprijs', euro(sum(list, w => w.total_cost)), 'total']]) + sHead('Per horloge') + sList([...list].sort((a, b) => n(b.total_cost) - n(a.total_cost)).map(w => sWatch(w, euro(w.total_cost), `inkoop ${euro(w.purchase_price)}${n(w.extra_costs) ? ` + ${euro(w.extra_costs)} kosten` : ''}`))))}${stat('Gem. kostprijs', list.length ? euro(avg(list, w => w.total_cost)) : '—', 'per horloge', '', () => list.length ? sLines([['Laagste', euro(Math.min(...list.map(w => n(w.total_cost))))], ['Gemiddeld', euro(avg(list, w => w.total_cost)), 'sub'], ['Hoogste', euro(Math.max(...list.map(w => n(w.total_cost))))]]) + sHead('Van duur naar goedkoop') + sList([...list].sort((a, b) => n(b.total_cost) - n(a.total_cost)).map(w => sWatch(w, euro(w.total_cost), fdate(w.purchase_date)))) : '')}${stat('Leveranciers / verkopers', String(suppliers.length), suppliers[0] ? `meest: ${esc(suppliers[0].name)}` : '', '', () => sList(suppliers.map(x => sItem(esc(x.name), `${x.ws.length} ${x.ws.length === 1 ? 'horloge' : 'horloges'}${x.platforms ? ` · ${esc(x.platforms)}` : ''} · laatst ${fdate(x.last)}`, euro(sum(x.ws, w => w.total_cost)))), 'Nog geen leveranciers.'))}</section>
       ${!list.length ? empty(q ? 'Niets gevonden.' : 'Nog geen inkopen in deze periode.') : `
         <div class="card flush"><div class="card-head pad"><h2>Per leverancier / verkoper</h2></div><table class="table"><thead><tr><th>Naam</th><th>Platform</th><th class="r">Aantal</th><th class="r">Totaal</th><th class="r">Gem. kostprijs</th><th>Laatste</th></tr></thead><tbody>
           ${suppliers.map(x => `<tr><td><b>${esc(x.name)}</b></td><td>${esc(x.platforms)}</td><td class="r">${x.ws.length}</td><td class="r">${euro(sum(x.ws, w => w.total_cost))}</td><td class="r">${euro(avg(x.ws, w => w.total_cost))}</td><td>${fdate(x.last)}</td></tr>`).join('')}</tbody></table></div>
@@ -1238,11 +1291,11 @@ const pages = {
   sales() {
     const st = S(), r = periodRange(ui.salesPeriod), s = st.settings;
     const list = st.watches.filter(w => w.status === 'sold' && inPeriod(w.sale_date, r.from, r.to)).sort((a, b) => b.sale_date.localeCompare(a.sale_date));
-    const c = calc(st, r), vat = vatOn(s);
+    const c = calc(st, r), vat = vatOn(s), margin = round2(list.reduce((a, w) => a + marginOf(w), 0));
     return head('Verkopen', `${list.length} verkocht · ${r.label}`, `${periodSelect(ui.salesPeriod, 'salesPeriod')}<button class="btn primary" data-action="sale">＋ Verkoop</button>`) + `
-      <section class="stats">${stat('Omzet', euro(c.revenue))}${vat ? stat('Btw (marge)', euro(c.vat)) : ''}${stat('Brutowinst', signed(c.grossProfit - c.saleCosts), 'na verkoopkosten')}${stat('Gem. winst per horloge', list.length ? signed((c.grossProfit - c.saleCosts) / list.length) : '—')}</section>
-      ${list.length ? `<div class="card flush"><table class="table"><thead><tr><th>Datum</th><th>Horloge</th><th>Platform</th><th class="r">Kostprijs</th><th class="r">Verkoop</th><th class="r">Kosten</th>${vat ? '<th class="r">Btw</th>' : ''}<th class="r">Winst</th><th class="r">Marge</th><th></th></tr></thead><tbody>
-        ${list.map(w => { const p = watchProfit(w, s); return `<tr data-action="watch" data-id="${w.id}"><td>${fdate(w.sale_date)}</td><td><b>${esc(wname(w))}</b><small class="muted"> ${esc(w.reference || '')}</small></td><td>${esc(w.sale_platform || '')}</td><td class="r">${euro(w.total_cost)}</td><td class="r">${euro(w.sale_price)}</td><td class="r">${euro(w.sale_costs)}</td>${vat ? `<td class="r">${euro(marginVat(w, s))}</td>` : ''}<td class="r">${signed(p)}</td><td class="r">${w.sale_price ? Math.round(p / w.sale_price * 100) : 0}%</td><td>${w.sale_payment === 'pending' ? '<span class="chip warn">open</span>' : ''}</td></tr>`; }).join('')}
+      <section class="stats">${stat('Omzet', euro(c.revenue), `${list.length} verkocht`, '', () => sList(list.map(w => sWatch(w, euro(w.sale_price), `${fdate(w.sale_date)} · ${esc(w.sale_platform || '')}`)), 'Nog geen verkopen in deze periode.'))}${stat('Marge', signed(margin), 'verkoopprijs − inkoopprijs', '', () => sLines([['Omzet', euro(c.revenue)], ['Inkoopprijzen', `− ${euro(list.reduce((a, w) => a + n(w.purchase_price), 0))}`], ['Marge', signed(margin), 'total']]) + `<p class="muted small">De marge is wat de handel zelf oplevert, vóór inkoop- en verkoopkosten en btw. Het is ook het bedrag waarover de margeregeling btw rekent.</p>` + sHead('Per horloge') + sList([...list].sort((a, b) => marginOf(b) - marginOf(a)).map(w => sWatch(w, signed(marginOf(w)), `${euro(w.sale_price)} − ${euro(w.purchase_price)}`))))}${vat ? stat('Btw (marge)', euro(c.vat), '', 'data-go="financien/vat"', () => sList(list.filter(w => marginVat(w, s)).map(w => sWatch(w, euro(marginVat(w, s)), `marge ${euro(marginOf(w))}`)), 'Geen btw over deze verkopen.')) : ''}${stat('Brutowinst', signed(c.grossProfit - c.saleCosts), 'na alle kosten en btw', '', () => sLines([['Marge', euro(margin)], ['Extra kosten bij inkoop', `− ${euro(round2(c.cogs - list.reduce((a, w) => a + n(w.purchase_price), 0)))}`], ['Verkoopkosten', `− ${euro(c.saleCosts)}`], vat && ['Btw (marge)', `− ${euro(c.vat)}`], ['Brutowinst', signed(c.grossProfit - c.saleCosts), 'total']]) + sHead('Per horloge') + sList(list.map(w => sWatch(w, signed(watchProfit(w, s)), fdate(w.sale_date)))))}${stat('Gem. winst per horloge', list.length ? signed((c.grossProfit - c.saleCosts) / list.length) : '—', list.length ? `gem. marge ${euro(margin / list.length)}` : '', '', () => sList([...list].sort((a, b) => watchProfit(b, s) - watchProfit(a, s)).map(w => sWatch(w, signed(watchProfit(w, s)), `${w.sale_price ? Math.round(watchProfit(w, s) / w.sale_price * 100) : 0}% van de verkoopprijs`)), 'Nog geen verkopen in deze periode.'))}</section>
+      ${list.length ? `<div class="card flush"><table class="table"><thead><tr><th>Datum</th><th>Horloge</th><th>Platform</th><th class="r">Kostprijs</th><th class="r">Verkoop</th><th class="r" title="Verkoopprijs min inkoopprijs">Marge</th><th class="r">Kosten</th>${vat ? '<th class="r">Btw</th>' : ''}<th class="r">Winst</th><th class="r">Winst %</th><th></th></tr></thead><tbody>
+        ${list.map(w => { const p = watchProfit(w, s); return `<tr data-action="watch" data-id="${w.id}"><td>${fdate(w.sale_date)}</td><td><b>${esc(wname(w))}</b><small class="muted"> ${esc(w.reference || '')}</small></td><td>${esc(w.sale_platform || '')}</td><td class="r">${euro(w.total_cost)}</td><td class="r">${euro(w.sale_price)}</td><td class="r">${signed(marginOf(w))}</td><td class="r">${euro(w.sale_costs)}</td>${vat ? `<td class="r">${euro(marginVat(w, s))}</td>` : ''}<td class="r">${signed(p)}</td><td class="r">${w.sale_price ? Math.round(p / w.sale_price * 100) : 0}%</td><td>${w.sale_payment === 'pending' ? '<span class="chip warn">open</span>' : ''}</td></tr>`; }).join('')}
       </tbody></table></div>` : empty('Nog geen verkopen in deze periode.')}`;
   },
 
@@ -1270,7 +1323,7 @@ const pages = {
     const knabLinked = new Set(bankTxs().map(t => t.matched).filter(m => m?.startsWith('bank_entries:')).map(m => m.split(':')[1]));
     setTimeout(maybeAutoBankSync, 0);
     return head('Bank', 'Zakelijke rekening, bijgewerkt door elke betaalde inkoop, verkoop en uitgave.', '<button class="btn" data-action="balance">Saldo corrigeren</button><button class="btn primary" data-action="bank-entry">＋ Mutatie</button>') + `
-      <section class="stats">${stat('Saldo', euro(bal))}${stat('Te ontvangen', `<span class="good">${euro(recv)}</span>`)}${stat('Te betalen', `<span class="bad">${euro(pay)}</span>`)}${stat('Verwacht saldo', euro(bal + recv - pay), vatOn(st.settings) ? `daarna nog btw af te dragen: ${euro(owed)}` : '')}</section>
+      <section class="stats">${stat('Saldo', euro(bal), '', '', () => bankInfo(st, bal, recv, pay))}${stat('Te ontvangen', `<span class="good">${euro(recv)}</span>`, '', '', () => pendInfo(pend, 'in'))}${stat('Te betalen', `<span class="bad">${euro(pay)}</span>`, '', '', () => pendInfo(pend, 'out'))}${stat('Verwacht saldo', euro(bal + recv - pay), vatOn(st.settings) ? `daarna nog btw af te dragen: ${euro(owed)}` : '', '', () => sLines([['Saldo nu', euro(bal)], ['+ Te ontvangen', euro(recv)], ['− Te betalen', euro(pay)], ['Verwacht saldo', euro(bal + recv - pay), 'total'], vatOn(st.settings) && ['Daarna nog btw af te dragen', `− ${euro(owed)}`]]) + sHead('Openstaand') + pendInfo(pend))}</section>
       ${knabCard()}
       <section class="card"><div class="card-head"><h2>Openstaand</h2></div>
         ${pend.length ? `<ul class="list">${pend.map(p => `<li><div><b>${esc(p.description)}</b><small>${p.direction === 'in' ? 'Te ontvangen' : 'Te betalen'} · ${fdate(p.date)}</small></div><span class="${p.direction === 'in' ? 'good' : 'bad'}">${p.direction === 'in' ? '+' : '−'}${euro(p.amount)}</span><button class="btn small" data-action="settle" data-id="${p.id}">Verwerken</button></li>`).join('')}</ul>` : empty('Niets openstaand.')}
@@ -1441,6 +1494,7 @@ function render() {
   $('#mbar').innerHTML = mobileBarHtml();
   const main = $('#main');
   const scroll = main.scrollTop;
+  statReg.clear(); statSeq = 0;
   main.innerHTML = home ? launcher() : pages[route.page]();
   main.scrollTop = scroll;
   labelTables(main);
@@ -2228,10 +2282,10 @@ function launcher() {
   return `<div class="launch">
     <div class="launch-hello"><h1>${greet}, ${esc(me)}</h1><p class="muted">${longDate()}</p></div>
     <div class="kpis">
-      <a data-go="voorraad"><span>Voorraad</span><b>${all.stockCount}</b><small>${euro(all.stock)} ingekocht</small></a>
-      <a data-go="financien"><span>Resultaat ${y.label}</span><b class="${c.result < 0 ? 'bad' : ''}">${euro(c.result)}</b><small>${c.soldCount} verkocht</small></a>
-      <a data-go="financien/bank"><span>Bank</span><b>${euro(bankBalance(st))}</b><small>${pendingPayments(st).length} openstaand</small></a>
-      <a data-go="taken"><span>Taken</span><b>${mine.length}</b><small>${late ? `<span class="bad">${late} te laat</span>` : 'voor jou'}</small></a>
+      ${kpi('voorraad', 'Voorraad', all.stockCount, `${euro(all.stock)} ingekocht`, () => sList(st.watches.filter(w => ACTIVE.includes(w.status)).sort((a, b) => n(b.total_cost) - n(a.total_cost)).map(w => sWatch(w, euro(w.total_cost), STATUS[w.status] || w.status)), 'Geen horloges op voorraad.'))}
+      ${kpi('financien', `Resultaat ${y.label}`, `<span class="${c.result < 0 ? 'bad' : ''}">${euro(c.result)}</span>`, `${c.soldCount} verkocht`, () => resultLines(c, st.settings))}
+      ${kpi('financien/bank', 'Bank', euro(bankBalance(st)), `${pendingPayments(st).length} openstaand`, () => { const pend = pendingPayments(st), recv = pend.filter(p => p.direction === 'in').reduce((a, p) => a + p.amount, 0), pay = pend.filter(p => p.direction === 'out').reduce((a, p) => a + p.amount, 0); return bankInfo(st, bankBalance(st), recv, pay) + sHead('Openstaand') + pendInfo(pend); })}
+      ${kpi('taken', 'Taken', mine.length, late ? `<span class="bad">${late} te laat</span>` : 'voor jou', () => sList(mine.map(t => sItem(esc(t.title), `${esc(t.area || '')}${t.due ? ` · ${fdate(t.due)}` : ''}`, dueChip(t), `data-action="edit-task" data-id="${t.id}"`)), 'Geen open taken voor jou.'))}
     </div>
     ${itemsBanner()}
     <div class="tiles">${Object.entries(MODULES).map(([k, m]) => `<a class="tile" data-go="${k}" style="--c:${m.color}">
@@ -2352,7 +2406,7 @@ Object.assign(pages, {
     const next = [...planned].sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || ''))).slice(0, 8);
     const ideasNoDate = posts.filter(p => p.status !== 'posted' && !p.date);
     return head('Marketing', 'Wat er gepland staat en welke horloges nog aandacht nodig hebben.', '<button class="btn primary" data-action="post">＋ Post</button>') + itemsBanner() + `
-      <section class="stats">${stat('Gepost deze maand', postedMonth)}${stat('Gepland', planned.length, `${ideasNoDate.length} ideeën zonder datum`)}${stat('Marketingkosten deze maand', euro(spend), 'uit Financiën → Uitgaven', 'data-go="financien/expenses"')}${stat('Op voorraad zonder post', noPost.length, 'kansen voor content')}</section>
+      <section class="stats">${stat('Gepost deze maand', postedMonth, '', '', () => sList(posts.filter(p => p.status === 'posted' && String(p.date).startsWith(month)).map(p => sItem(esc(p.title), `${esc(p.channel)} · ${fdate(p.date)}`, '›', `data-action="edit-post" data-id="${p.id}"`)), 'Deze maand nog niets gepost.'))}${stat('Gepland', planned.length, `${ideasNoDate.length} ideeën zonder datum`, '', () => sList([...planned].sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || ''))).map(p => sItem(esc(p.title), `${esc(p.channel)} · ${fdate(p.date)}${p.time ? ' ' + p.time : ''}`, postLabel(p.status), `data-action="edit-post" data-id="${p.id}"`)), 'Niets gepland.') + (ideasNoDate.length ? sHead('Ideeën zonder datum') + sList(ideasNoDate.map(p => sItem(esc(p.title), esc(p.channel || ''), '›', `data-action="edit-post" data-id="${p.id}"`))) : ''))}${stat('Marketingkosten deze maand', euro(spend), 'uit Financiën → Uitgaven', 'data-go="financien/expenses"', () => sList(st.expenses.filter(e => e.category === 'Marketing' && String(e.date).startsWith(month)).map(e => sItem(esc(e.description), fdate(e.date), euro(e.amount))), 'Deze maand nog geen marketingkosten.'))}${stat('Op voorraad zonder post', noPost.length, 'kansen voor content', '', () => sList(noPost.map(w => sWatch(w, '›', `${daysBetween(arrivedDate(w) || today(), today())} dagen op voorraad`)), 'Elk horloge op voorraad heeft al een post.'))}</section>
       <section class="cols">
         <div class="card"><div class="card-head"><h2>Komende posts</h2><a data-go="marketing/calendar">Kalender ›</a></div>
           ${next.length ? `<ul class="list">${next.map(p => `<li data-action="edit-post" data-id="${p.id}"><div><b>${esc(p.title)}</b><small>${esc(p.channel)} · ${fdate(p.date)}${p.time ? ' ' + p.time : ''} · ${esc(p.owner || '')}</small></div><span class="chip ps-${p.status}">${postLabel(p.status)}</span></li>`).join('')}</ul>` : empty('Nog niets gepland.', '<button class="btn small" data-action="post">＋ Post plannen</button>')}</div>
@@ -2464,7 +2518,7 @@ Object.assign(pages, {
     const all = receiptRecords(S()), f = ui.receiptFilter || 'missing';
     const missing = all.filter(r => !r.path), list = f === 'missing' ? missing : all;
     return head('Bonnen', 'Alle inkopen en uitgaven met hun bon of factuur. Bewaar deze minimaal 7 jaar voor de Belastingdienst.') + `
-      <section class="stats">${stat('Boekingen', all.length)}${stat('Met bon', all.length - missing.length)}${stat('Bon ontbreekt', `<span class="${missing.length ? 'bad' : 'good'}">${missing.length}</span>`)}</section>
+      <section class="stats">${stat('Boekingen', all.length, '', '', () => sLines([...new Set(all.map(r => r.kind))].map(k => [esc(k), `${all.filter(r => r.kind === k).length} · ${euro(all.filter(r => r.kind === k).reduce((a, r) => a + n(r.amount), 0))}`])))}${stat('Met bon', all.length - missing.length, '', '', () => sList(all.filter(r => r.path).map(r => sItem(esc(r.description), `${fdate(r.date)} · ${esc(r.kind)}`, euro(r.amount), `data-action="file" data-path="${esc(r.path)}"`)), 'Nog geen bonnen.'))}${stat('Bon ontbreekt', `<span class="${missing.length ? 'bad' : 'good'}">${missing.length}</span>`, '', '', () => sList(missing.map(r => sItem(esc(r.description), `${fdate(r.date)} · ${esc(r.kind)} · ${euro(r.amount)}`, '＋ Bon', `data-action="receipt-add" data-table="${r.table}" data-id="${r.id}"`)), 'Van alle boekingen is een bon aanwezig.'))}</section>
       <div class="toolbar">${tabsHtml('receiptFilter', [['missing', 'Bon ontbreekt', missing.length], ['all', 'Alles', all.length]])}</div>
       ${list.length ? `<div class="card flush"><table class="table"><thead><tr><th>Datum</th><th>Omschrijving</th><th>Soort</th><th class="r">Bedrag</th><th>Bon</th></tr></thead><tbody>
         ${list.map(r => `<tr><td>${fdate(r.date)}</td><td><b>${esc(r.description)}</b></td><td>${esc(r.kind)}</td><td class="r">${euro(r.amount)}</td><td>${r.path ? `<button class="link" data-action="file" data-path="${esc(r.path)}">📎 Bekijk</button>` : `<button class="btn small" data-action="receipt-add" data-table="${r.table}" data-id="${r.id}">＋ Bon</button>`}</td></tr>`).join('')}
@@ -2563,11 +2617,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 56;
-const APP_BUILD = '2026-12-13';
+const APP_VERSION = 57;
+const APP_BUILD = '2026-12-20';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [57, '2026-12-20', 'Nieuw cijfer: marge (verkoopprijs min inkoopprijs), bij elk verkocht horloge en op Verkopen. Alle cijferboxen bovenaan de pagina\'s zijn aan te tikken: je ziet hoe het getal is opgebouwd en welke horloges of boekingen erin zitten.'],
   [56, '2026-12-13', 'Geschiedenis van een horloge is rustiger (herhalingen samengevoegd). Datum van binnenkomst kiezen en achteraf aanpassen; dagen in bezit tellen pas vanaf binnenkomst.'],
   [55, '2026-12-12', 'Websitefoto\'s: volgorde aanpassen (slepen of pijltjes), per foto een naam (staat op de productpagina, ook in het Engels), losse foto\'s toevoegen of verwijderen.'],
   [54, '2026-12-07', 'Knab: geen onterechte melding "toestemming verlopen" meer. De app vraagt nu aan de bank of de koppeling nog geldig is en laat bij een tijdelijke storing gewoon opnieuw proberen.'],
@@ -2899,7 +2954,7 @@ Object.assign(pages, {
     const pot = taxPot(st, y), bal = bankBalance(st);
     const years = [...new Set([cy, cy - 1])];
     return head('Belastingen', 'Belastingpotje en een indicatie van de inkomstenbelasting per vennoot.', `<select class="period" data-uikey="taxYear">${options(years.map(x => [x, x]), y)}</select>`) + `
-      <section class="stats">${stat('Belastingpotje', euro(pot.total), 'opzij zetten voor btw + inkomstenbelasting')}${stat('Btw nog af te dragen', euro(pot.vat), '', 'data-go="financien/vat"')}${stat(`Reserve inkomstenbelasting ${y}`, euro(pot.ib), `${pot.perPartner[0]?.reservePct ?? 35}% van de belastbare winst`)}${stat('Vrij besteedbaar', signed(bal - pot.total), 'banksaldo min belastingpotje')}</section>
+      <section class="stats">${stat('Belastingpotje', euro(pot.total), 'opzij zetten voor btw + inkomstenbelasting', '', () => sLines([['Btw nog af te dragen', euro(pot.vat)], ...pot.perPartner.map(p => [`Reserve inkomstenbelasting ${esc(p.partner)}`, euro(p.reserve)]), ['Belastingpotje', euro(pot.total), 'total']]))}${stat('Btw nog af te dragen', euro(pot.vat), '', 'data-go="financien/vat"', () => `<p class="muted">Btw over de marge van verkochte horloges, min wat al is betaald. Per kwartaal zie je het bij Btw.</p>`)}${stat(`Reserve inkomstenbelasting ${y}`, euro(pot.ib), `${pot.perPartner[0]?.reservePct ?? 35}% van de belastbare winst`, '', () => sLines([...pot.perPartner.map(p => [`${esc(p.partner)} · winstaandeel ${euro(p.profit)}`, euro(p.reserve)]), ['Totaal', euro(pot.ib), 'total']]) + `<p class="muted small">Dit is een indicatie, geen aanslag.</p>`)}${stat('Vrij besteedbaar', signed(bal - pot.total), 'banksaldo min belastingpotje', '', () => sLines([['Banksaldo', euro(bal)], ['− Belastingpotje', euro(pot.total)], ['Vrij besteedbaar', signed(bal - pot.total), 'total']]))}</section>
       <section class="cols">${pot.perPartner.map(p => `<div class="card"><div class="card-head"><h2>${esc(p.partner)}</h2><span class="badge">${y}</span></div><div class="statement">
         <div class="statement-row"><span>Winstaandeel</span><b>${signed(p.profit)}</b></div>
         <div class="statement-row"><span>Uren (urencriterium ${t.hours})</span><b class="${p.meetsHours ? 'good' : ''}">${Math.round(p.hours)} uur ${p.meetsHours ? '✓' : ''}</b></div>
@@ -2947,7 +3002,7 @@ Object.assign(pages, {
     return head('Instagram', intro, btns) + itemsBanner() +
       (ig?.error ? `<div class="banner">Instagram gaf een fout: ${esc(ig.error)}</div>` : '') +
       (!ig && social.loading ? '<div class="banner">Cijfers van Instagram ophalen…</div>' : '') +
-      (prof ? `<section class="stats">${stat(`Volgers · @${esc(prof.username || '')}`, fmt(prof.followers_count), growth)}${stat('Posts', fmt(prof.media_count), 'in totaal op het account')}${stat('Weergaven', fmt(views), `laatste ${media.length} posts`)}${stat('Likes', fmt(likes), `laatste ${media.length} posts`)}</section>` : '') + `
+      (prof ? `<section class="stats">${stat(`Volgers · @${esc(prof.username || '')}`, fmt(prof.followers_count), growth, '', () => followHist(snaps, 'ig_followers', fmt))}${stat('Posts', fmt(prof.media_count), 'in totaal op het account', '', () => topMedia(media.map(m => ({ title: (m.caption || kind(m)).split('\n')[0], date: String(m.timestamp || '').slice(0, 10), url: m.permalink, val: `${fmt(igViews(m))} weergaven` }))))}${stat('Weergaven', fmt(views), `laatste ${media.length} posts`, '', () => topMedia([...media].sort((a, b) => igViews(b) - igViews(a)).map(m => ({ title: (m.caption || kind(m)).split('\n')[0], date: String(m.timestamp || '').slice(0, 10), url: m.permalink, val: fmt(igViews(m)) }))))}${stat('Likes', fmt(likes), `laatste ${media.length} posts`, '', () => topMedia([...media].sort((a, b) => n(b.like_count) - n(a.like_count)).map(m => ({ title: (m.caption || kind(m)).split('\n')[0], date: String(m.timestamp || '').slice(0, 10), url: m.permalink, val: `♥ ${fmt(m.like_count)}` }))))}</section>` : '') + `
       <div class="card"><div class="card-head"><h2>Klaar om te plaatsen</h2><small class="muted">${waiting.length}</small></div>
         ${waiting.length ? `<ul class="list">${waiting.map(p => `<li data-action="edit-post" data-id="${p.id}"><div><b>${esc(p.title)}</b><small>${p.date ? fdate(p.date) : 'geen datum'}${p.watch_id && watchById(p.watch_id) ? ' · ' + esc(wname(watchById(p.watch_id))) : ''}${p.media?.length ? ` · ${p.media.length} ${p.media.length === 1 ? 'bestand' : 'bestanden'}` : ' · nog geen foto of video'}</small></div><span class="chip ps-${p.status}">${postLabel(p.status)}</span></li>`).join('')}</ul>` : `<p class="muted">Niets klaargezet. Klik op <b>＋ Nieuwe post</b>, kies je foto's (tot 10, als carrousel) of een video, schrijf je tekst en vink <b>Nu plaatsen op Instagram</b> aan. Of sla hem op zonder vinkje om later te plaatsen.</p>`}
       </div>
@@ -2976,7 +3031,7 @@ Object.assign(pages, {
     return head('TikTok', intro, btns) + itemsBanner() +
       (tt?.error ? `<div class="banner">TikTok gaf een fout: ${esc(tt.error)}</div>` : '') +
       (!tt && social.loading ? '<div class="banner">Cijfers van TikTok ophalen…</div>' : '') +
-      (prof ? `<section class="stats">${stat(`Volgers · ${esc(prof.display_name || '')}`, prof.follower_count != null ? fmt(prof.follower_count) : '—', growth)}${stat('Likes in totaal', prof.likes_count != null ? fmt(prof.likes_count) : '—', 'op al jullie video\'s')}${stat('Weergaven', fmt(views), `laatste ${vids.length} video's`)}${stat('Gem. per video', vids.length ? fmt(Math.round(views / vids.length)) : '—', 'weergaven')}</section>` : '') + `
+      (prof ? `<section class="stats">${stat(`Volgers · ${esc(prof.display_name || '')}`, prof.follower_count != null ? fmt(prof.follower_count) : '—', growth, '', () => followHist(snaps, 'tt_followers', fmt))}${stat('Likes in totaal', prof.likes_count != null ? fmt(prof.likes_count) : '—', 'op al jullie video\'s', '', () => topMedia([...vids].sort((a, b) => n(b.like_count) - n(a.like_count)).map(v => ttRow(v, `♥ ${fmt(v.like_count)}`))))}${stat('Weergaven', fmt(views), `laatste ${vids.length} video's`, '', () => topMedia([...vids].sort((a, b) => n(b.view_count) - n(a.view_count)).map(v => ttRow(v, fmt(v.view_count)))))}${stat('Gem. per video', vids.length ? fmt(Math.round(views / vids.length)) : '—', 'weergaven', '', () => topMedia(vids.map(v => ttRow(v, fmt(v.view_count)))))}</section>` : '') + `
       <div class="card"><div class="card-head"><h2>Klaar om te plaatsen</h2><small class="muted">${waiting.length}</small></div>
         ${waiting.length ? `<ul class="list">${waiting.map(p => `<li data-action="edit-post" data-id="${p.id}"><div><b>${esc(p.title)}</b><small>${p.date ? fdate(p.date) : 'geen datum'}${p.watch_id && watchById(p.watch_id) ? ' · ' + esc(wname(watchById(p.watch_id))) : ''}${p.tt_publish_id ? ' · staat in je TikTok-inbox' : ''}</small></div><span class="chip ps-${p.status}">${p.tt_publish_id ? 'Concept verstuurd' : postLabel(p.status)}</span></li>`).join('')}</ul>` : `<p class="muted">Niets klaargezet. Klik op <b>＋ Nieuwe TikTok</b>: kies je video, de app zet hem als concept in TikTok, en daar kies je geluid en plaats je hem.</p>`}
       </div>
@@ -3033,6 +3088,9 @@ function postResultsHtml() {
 // ───────────── Instagram & TikTok ─────────────
 const social = { data: null, loading: false, at: null };
 const igViews = m => n(m.views ?? m.reach);
+const ttRow = (v, val) => ({ title: (v.title || v.video_description || 'Video').split('\n')[0], date: v.create_time ? new Date(v.create_time * 1000).toISOString().slice(0, 10) : '', url: v.share_url, val });
+const topMedia = rows => sList(rows.map(r => sItem(r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title.slice(0, 80))}</a>` : esc(r.title.slice(0, 80)), r.date ? fdate(r.date) : '', r.val)), 'Nog geen posts.');
+const followHist = (snaps, key, fmt) => { const l = snaps.slice(-10).reverse(); return l.length ? sHead('Aantal volgers per dag') + sList(l.map((x, i) => { const prev = l[i + 1], d = prev ? x[key] - prev[key] : null; return sItem(fdate(x.date), '', `${fmt(x[key])}${d ? ` <small class="${d > 0 ? 'good' : 'bad'}">${d > 0 ? '+' : ''}${fmt(d)}</small>` : ''}`); })) : '<p class="muted">De groei zie je na een paar dagen, als de app het aantal volgers vaker heeft opgehaald.</p>'; };
 async function loadSocial(force = false) {
   if (social.loading || (!force && social.data)) return;
   social.loading = true; if (['tiktok', 'instagram'].includes(route.page)) render();
@@ -3232,6 +3290,8 @@ function odHiddenDialog() {
 
 // ───────────── Klikken ─────────────
 document.addEventListener('click', async e => {
+  const sb = e.target.closest('[data-stat]');
+  if (sb) { openStat(sb.dataset.stat); return; }
   const nav = e.target.closest('[data-page],[data-go]');
   if (nav && !e.target.closest('dialog')) { e.preventDefault(); go(nav.dataset.page || nav.dataset.go); return; }
   if (nav && e.target.closest('dialog')) { e.target.closest('dialog').close(); go(nav.dataset.page || nav.dataset.go); return; }

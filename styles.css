@@ -84,7 +84,18 @@ label { display: block; }
 .cols > .card { margin-bottom: 0; } section.cols { margin-bottom: 18px; }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-bottom: 18px; }
 .stat { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 18px; box-shadow: var(--shadow); display: grid; gap: 4px; }
-.stat[data-go] { cursor: pointer; } .stat[data-go]:hover { border-color: var(--gold-2); }
+.stat[data-go], button.stat { cursor: pointer; } .stat[data-go]:hover, button.stat:hover { border-color: var(--gold-2); }
+button.stat { font: inherit; color: inherit; text-align: left; width: 100%; -webkit-appearance: none; appearance: none; align-content: start; }
+button.stat:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+button.stat:active { background: #f7f2e6; }
+.stat-modal { box-sizing: border-box; }
+.modal.stat-dlg { width: min(560px, calc(100vw - 32px)); }
+.stat-modal-val { font-family: var(--serif); font-size: 32px; font-weight: 600; margin: 2px 0 4px; }
+.stat-modal-val span { font-size: inherit; }
+.stat-modal .stat-sub { font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); font-weight: 600; margin: 20px 0 6px; }
+.stat-modal .list li { cursor: pointer; }
+.stat-modal .list li > span { white-space: nowrap; font-weight: 500; }
+.stat-modal p.small { margin-top: 10px; }
 .stat span { font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); font-weight: 600; }
 .stat strong { font-family: var(--serif); font-size: 26px; font-weight: 600; }
 .stat strong span { font-size: inherit; text-transform: none; letter-spacing: 0; font-weight: inherit; }
@@ -662,8 +673,8 @@ a.chip { text-decoration: none; }
   .launch-hello h1 { font-size: 25px; }
   .launch-hello p { font-size: 13px; }
   .kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px; }
-  .kpis a { display: grid; gap: 1px; padding: 11px 12px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); text-decoration: none; color: var(--ink); min-width: 0; }
-  .kpis a:active { background: #f3eee3; }
+  .kpis a, .kpis button { font: inherit; text-align: left; cursor: pointer; display: grid; gap: 1px; padding: 11px 12px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); text-decoration: none; color: var(--ink); min-width: 0; }
+  .kpis a:active, .kpis button:active { background: #f3eee3; }
   .kpis span { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
   .kpis b { font-family: var(--serif); font-size: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .kpis small { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -680,8 +691,8 @@ a.chip { text-decoration: none; }
 
   /* Formulieren: schermvullend blad met vaste kop en Opslaan-knop */
   .modal, .modal.detail, .modal.xl { width: 100%; max-width: 100%; height: calc(100dvh - env(safe-area-inset-top) - 10px); max-height: none; margin: auto 0 0; border-radius: 18px 18px 0 0; }
-  .modal.sheet, .modal:has(> .modal-body.small) { height: auto; max-height: calc(100dvh - env(safe-area-inset-top) - 10px); }
-  .modal:has(> .modal-body.small) .modal-body { min-height: 0; }
+  .modal.sheet, .modal.stat-dlg, .modal:has(> .modal-body.small) { height: auto; max-height: calc(100dvh - env(safe-area-inset-top) - 10px); }
+  .modal:has(> .modal-body.small) .modal-body, .modal.stat-dlg .modal-body { min-height: 0; }
   .modal-body { min-height: 100%; display: flex; flex-direction: column; }
   .modal.sheet .modal-body { min-height: 0; }
   .modal-body > header { position: sticky; top: 0; z-index: 2; background: var(--card); margin: -18px -16px 10px; padding: 16px 16px 10px; border-bottom: 1px solid var(--line); }
@@ -699,7 +710,7 @@ a.chip { text-decoration: none; }
 @media (max-width: 860px) {
   html, body { overflow-x: hidden; }
   .modal, .modal.detail, .modal.xl { height: calc(var(--app-h, 100dvh) - 10px); max-width: 100vw; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; }
-  .modal.sheet, .modal:has(> .modal-body.small) { height: auto; max-height: calc(var(--app-h, 100dvh) - 10px); }
+  .modal.sheet, .modal.stat-dlg, .modal:has(> .modal-body.small) { height: auto; max-height: calc(var(--app-h, 100dvh) - 10px); }
   .modal *, .modal *::before, .modal *::after { min-width: 0; box-sizing: border-box; }
   .modal-body, .modal .grid, .modal .grid > *, .modal label, .modal fieldset { max-width: 100%; }
   .modal input, .modal select, .modal textarea { width: 100%; max-width: 100%; }
@@ -891,3 +902,6 @@ tr:hover .od-eye, tr.od-hid .od-eye { opacity: 1; }
 .wph-btns .btn { min-width: 36px; padding-inline: 0; }
 .wph-add { cursor: pointer; }
 @media (max-width: 640px) { .wph-list li { grid-template-columns: 18px 52px minmax(0, 1fr); } .wph-list img { width: 52px; height: 52px; } .wph-btns { grid-column: 2 / -1; justify-content: flex-end; } }
+
+/* Cijferbox-vensters: zo hoog als de inhoud */
+@media (max-width: 860px) { .modal.stat-dlg { height: fit-content; } }
