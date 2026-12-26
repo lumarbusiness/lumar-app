@@ -1391,6 +1391,7 @@ const pages = {
     if (gmailStale()) warn.push(['Gmail haalt geen nieuwe mails meer op', 'instellingen/set-integrations']);
     if (integ?.knab?.connected && knabDays !== null && knabDays <= 14) warn.push([knabDays <= 0 ? 'De Knab-toestemming is verlopen: koppel Knab opnieuw' : `De Knab-toestemming verloopt over ${knabDays} ${knabDays === 1 ? 'dag' : 'dagen'}`, 'financien/bank']);
     if (bs.error) warn.push(['De Knab-koppeling geeft een foutmelding', 'financien/bank']);
+    if (integ?.onedrive?.error) warn.push(['OneDrive werkt niet meer: koppel OneDrive opnieuw', 'instellingen/set-integrations']);
     if (latestVersion && latestVersion > APP_VERSION) warn.push([`Er staat een nieuwe versie klaar (v${latestVersion})`, 'instellingen/settings']);
     const tile = (go, ico, title, sub) => `<a class="set-tile" data-go="instellingen/${go}"><span class="set-ico">${ico}</span><div><b>${title}</b><small>${sub}</small></div><span class="chev">›</span></a>`;
     return head('Instellingen', 'Alles over jullie account, team, bedrijf en koppelingen.') + `
@@ -1402,7 +1403,7 @@ const pages = {
         ${tile('set-team', '👥', 'Team & apparaten', `${(team || []).length || '–'} leden · ${onlineCount} online · ${(devices || []).length}/4 apparaten`)}
         ${tile('set-business', '🏢', 'Bedrijf & belasting', official ? 'Ingeschreven bij de KvK' : 'Nog geen officieel bedrijf · geen btw')}
         ${tile('set-catalog', '⌚', 'Merken & modellen', `${Object.keys(cat).length} merken · ${models} modellen`)}
-        ${tile('set-integrations', '🔗', 'Koppelingen', `${on} van ${ints.length} gekoppeld${gmailStale() ? ' · Gmail ligt stil' : ''}`)}
+        ${tile('set-integrations', '🔗', 'Koppelingen', `${on} van ${ints.length} gekoppeld${gmailStale() ? ' · Gmail ligt stil' : ''}${integErrors().length ? ` · ${integErrors().map(b => b.name).join(' en ')} werkt niet` : ''}`)}
         ${tile('set-data', '🗂️', 'Gegevens & app', `${st.watches.length} horloges · versie v${APP_VERSION}`)}
       </div>
       ${settingsVersion()}`;
@@ -2617,11 +2618,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 57;
-const APP_BUILD = '2026-12-20';
+const APP_VERSION = 58;
+const APP_BUILD = '2026-12-26';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [58, '2026-12-26', 'Koppelingen laten nu zien als een koppeling niet meer werkt (rood "Werkt niet" met de reden en een knop Opnieuw koppelen). De app controleert OneDrive echt, niet alleen of hij ooit gekoppeld is, en meldt het ook bij Instellingen.'],
   [57, '2026-12-20', 'Nieuw cijfer: marge (verkoopprijs min inkoopprijs), bij elk verkocht horloge en op Verkopen. Alle cijferboxen bovenaan de pagina\'s zijn aan te tikken: je ziet hoe het getal is opgebouwd en welke horloges of boekingen erin zitten.'],
   [56, '2026-12-13', 'Geschiedenis van een horloge is rustiger (herhalingen samengevoegd). Datum van binnenkomst kiezen en achteraf aanpassen; dagen in bezit tellen pas vanaf binnenkomst.'],
   [55, '2026-12-12', 'Websitefoto\'s: volgorde aanpassen (slepen of pijltjes), per foto een naam (staat op de productpagina, ook in het Engels), losse foto\'s toevoegen of verwijderen.'],
@@ -2714,8 +2716,25 @@ const GMAIL_STALE_HTML = `<div class="banner warn">Het Gmail-script heeft al mee
 async function loadIntegrations() {
   if (store.mode !== 'cloud') { integ = { unavailable: true }; return; }
   try { const rows = await store.rpc('integration_status'); integ = Object.fromEntries((rows || []).map(r => [r.provider, r])); }
-  catch { integ = { unavailable: true }; }
+  catch { integ = { unavailable: true }; return; }
+  checkIntegrationHealth();
 }
+// Een koppeling kan 'gekoppeld' lijken terwijl de dienst de toegang heeft ingetrokken: echt even proberen
+let healthWarned = false;
+async function checkIntegrationHealth() {
+  if (!integ?.onedrive?.connected) return;
+  try {
+    const h = await store.invoke('lumar-integrations', { action: 'health' });
+    if (integ?.onedrive) integ.onedrive.error = h?.onedrive && !h.onedrive.ok ? h.onedrive.error : null;
+  } catch { return; }
+  const broken = integErrors();
+  if (broken.length && !healthWarned) { healthWarned = true; toast(`${broken.map(b => b.name).join(' en ')} werkt niet meer. Kijk bij Instellingen → Koppelingen.`, 'bad'); }
+  if (route.page === 'onedrive' || route.mod === 'instellingen') render();
+}
+const integErrors = () => [
+  integ?.onedrive?.connected && integ.onedrive.error && { name: 'OneDrive', error: integ.onedrive.error },
+  integ?.knab?.connected && bankState().error && { name: 'Knab', error: bankState().error, kind: bankState().error_kind },
+].filter(Boolean);
 let syncTimer = null;
 function scheduleOneDriveSync() {
   if (!integ?.onedrive?.connected) return;
@@ -2726,16 +2745,17 @@ function scheduleOneDriveSync() {
 function settingsIntegrations() {
   const pending = !integ || integ.unavailable;
   const od = integ?.onedrive, gm = integ?.gmail;
-  const status = (c, txt) => `<span class="chip ${c ? 'ps-posted' : ''}">${c ? '● Gekoppeld' : '○ Niet gekoppeld'}</span>${txt ? ` <small class="muted">${esc(txt)}</small>` : ''}`;
+  const status = (c, txt, err) => `<span class="chip ${err ? 'integ-bad' : c ? 'ps-posted' : ''}">${err ? '● Werkt niet' : c ? '● Gekoppeld' : '○ Niet gekoppeld'}</span>${txt ? ` <small class="muted">${esc(txt)}</small>` : ''}${err ? `<div class="banner warn integ-err">${esc(err)}</div>` : ''}`;
+  const bs = bankState(), knabErr = integ?.knab?.connected && bs.error ? bs.error : '';
   return `<section class="card"><div class="card-head"><h2>Koppelingen</h2></div>
     ${pending ? '<div class="banner">De koppelingen zijn klaar in de app, maar moeten nog één keer worden aangezet in Supabase (database-update en serverfuncties). Dat doen we samen.</div>' : ''}
     <div class="integ">
-      <div class="integ-row"><div><b>OneDrive</b><p class="muted">Bekijk al je OneDrive-bestanden in Documenten → OneDrive. Bonnen, documenten en logo's gaan daarnaast automatisch naar <code>LUMAR/Bonnen/&lt;jaar&gt;/&lt;kwartaal&gt;/</code>, <code>LUMAR/Documenten/</code> en <code>LUMAR/Branding/</code>.</p>${status(od?.connected, od?.account)}</div>
-        <div class="row-actions">${od?.connected ? '<button class="btn" data-action="onedrive-sync">Nu synchroniseren</button><button class="btn ghost danger-text" data-action="integ-disconnect" data-provider="onedrive">Ontkoppelen</button>' : `<button class="btn primary" data-action="onedrive-connect" ${pending ? 'disabled' : ''}>Koppel OneDrive</button>`}</div></div>
+      <div class="integ-row"><div><b>OneDrive</b><p class="muted">Bekijk al je OneDrive-bestanden in Documenten → OneDrive. Bonnen, documenten en logo's gaan daarnaast automatisch naar <code>LUMAR/Bonnen/&lt;jaar&gt;/&lt;kwartaal&gt;/</code>, <code>LUMAR/Documenten/</code> en <code>LUMAR/Branding/</code>.</p>${status(od?.connected, od?.account, od?.error)}</div>
+        <div class="row-actions">${od?.connected && od?.error ? '<button class="btn primary" data-action="onedrive-connect">Opnieuw koppelen</button><button class="btn ghost danger-text" data-action="integ-disconnect" data-provider="onedrive">Ontkoppelen</button>' : od?.connected ? '<button class="btn" data-action="onedrive-sync">Nu synchroniseren</button><button class="btn ghost danger-text" data-action="integ-disconnect" data-provider="onedrive">Ontkoppelen</button>' : `<button class="btn primary" data-action="onedrive-connect" ${pending ? 'disabled' : ''}>Koppel OneDrive</button>`}</div></div>
       <div class="integ-row"><div><b>Gmail</b><p class="muted">Mails komen binnen onder Documenten → Mail, waar je ze als bon koppelt. Mails die je in de app verstuurt (biedingen, aanbiedingen, zoekopdrachten) gaan vanaf dit adres de deur uit.</p>${gm?.connected && !gmailCanSend() ? '<div class="banner warn">Om vanuit de app te kunnen mailen moet het Gmail-script één keer worden bijgewerkt: klik op <b>Nieuwe koppelcode</b> en volg de stappen.</div>' : ''}${outbox().filter(m => ['queued', 'sending'].includes(m.status)).length ? `<p class="small"><span class="chip warn">${outbox().filter(m => ['queued', 'sending'].includes(m.status)).length} in de wachtrij</span></p>` : ''}<label class="field inline"><span>Welke mails</span><select data-setting="gmail_scope">${options([['all', 'Alles uit de inbox (+ label LUMAR)'], ['nopromo', 'Inbox zonder Reclame en Sociaal'], ['receipts', 'Alleen bonnen, facturen en bestellingen']], S().settings.gmail_scope || 'all')}</select></label>${status(gm?.connected, gm?.connected ? `info.lumarbusiness@gmail.com · laatste contact ${ago(gm.updated_at)}` : '')}${gmailStale() ? GMAIL_STALE_HTML : ''}</div>
         <div class="row-actions">${gm?.connected ? '<button class="btn" data-action="gmail-setup">Nieuwe koppelcode</button><button class="btn ghost danger-text" data-action="integ-disconnect" data-provider="gmail">Ontkoppelen</button>' : `<button class="btn primary" data-action="gmail-setup" ${pending ? 'disabled' : ''}>Koppel Gmail</button>`}</div></div>
-      <div class="integ-row"><div><b>Knab (bank)</b><p class="muted">Alleen meelezen via Enable Banking: de echte bij- en afschrijvingen komen binnen onder Financiën → Bank. Elke ±180 dagen opnieuw goedkeuren bij Knab.</p>${status(integ?.knab?.connected, integ?.knab?.account)}</div>
-        <div class="row-actions">${integ?.knab?.connected ? '<button class="btn" data-go="financien/bank">Bekijken</button><button class="btn ghost danger-text" data-action="integ-disconnect" data-provider="knab">Ontkoppelen</button>' : `<button class="btn primary" data-action="bank-connect" ${pending ? 'disabled' : ''}>Koppel Knab</button>`}</div></div>
+      <div class="integ-row"><div><b>Knab (bank)</b><p class="muted">Alleen meelezen via Enable Banking: de echte bij- en afschrijvingen komen binnen onder Financiën → Bank. Elke ±180 dagen opnieuw goedkeuren bij Knab.</p>${status(integ?.knab?.connected, integ?.knab?.account, knabErr)}</div>
+        <div class="row-actions">${knabErr ? `<button class="btn primary" data-action="${bs.error_kind === 'expired' ? 'bank-connect' : 'bank-sync'}">${bs.error_kind === 'expired' ? 'Opnieuw koppelen' : 'Opnieuw proberen'}</button>` : ''}${integ?.knab?.connected ? '<button class="btn" data-go="financien/bank">Bekijken</button><button class="btn ghost danger-text" data-action="integ-disconnect" data-provider="knab">Ontkoppelen</button>' : `<button class="btn primary" data-action="bank-connect" ${pending ? 'disabled' : ''}>Koppel Knab</button>`}</div></div>
       ${['instagram', 'tiktok'].map(pv => { const x = integ?.[pv]; const nm = pv === 'instagram' ? 'Instagram' : 'TikTok';
         const txt = pv === 'instagram' ? 'Plaats posts (foto, carrousel of reel) rechtstreeks vanuit Marketing. Volgers, weergaven en likes komen vanzelf binnen onder Marketing → Statistieken.' : 'Stuur video\'s vanuit Marketing als concept naar TikTok; daar kies je geluid en plaats je hem. Volgers en weergaven komen vanzelf binnen onder Marketing → Statistieken.';
         return `<div class="integ-row"><div><b>${nm}</b><p class="muted">${txt}</p>${status(x?.connected, x?.account)}</div>
@@ -3254,6 +3274,7 @@ Object.assign(pages, {
     const connected = integ?.onedrive?.connected;
     if (connected && !odRows) loadOdLinks().then(() => route.page === 'onedrive' && render()).catch(() => {});
     if (!connected) return head('OneDrive', 'Bekijk en beheer jullie OneDrive-bestanden vanuit de app.') + `<div class="banner">OneDrive is nog niet gekoppeld. Dat doe je bij <a class="link" data-go="instellingen/set-integrations">Instellingen → Koppelingen</a>.</div>`;
+    if (integ.onedrive.error) return head('OneDrive', 'Jullie bestanden, rechtstreeks uit OneDrive.') + `<div class="banner warn">${esc(integ.onedrive.error)} <button class="btn small primary" data-action="onedrive-connect">Opnieuw koppelen</button></div>`;
     const cur = odCur();
     const searching = od.search !== null;
     const data = searching ? od.search : od.cache[cur.id];

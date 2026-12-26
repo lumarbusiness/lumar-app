@@ -905,3 +905,6 @@ tr:hover .od-eye, tr.od-hid .od-eye { opacity: 1; }
 
 /* Cijferbox-vensters: zo hoog als de inhoud */
 @media (max-width: 860px) { .modal.stat-dlg { height: fit-content; } }
+
+.chip.integ-bad { background: #fbe3df; color: #9b2c1f; }
+.integ-err { margin: 10px 0 0; }

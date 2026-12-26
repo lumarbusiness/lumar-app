@@ -21,6 +21,16 @@ Deno.serve(async req => {
         return json({ url });
       }
       case 'onedrive-sync': return json(await syncOneDrive(db));
+      // Werkt de koppeling nog echt? (een rij in de tabel zegt niets als Microsoft de toegang heeft ingetrokken)
+      case 'health': {
+        const out: Record<string, { ok: boolean; error?: string }> = {};
+        const { data: od } = await db.from('integrations').select('provider').eq('provider', 'onedrive').maybeSingle();
+        if (od) {
+          try { await msToken(db); out.onedrive = { ok: true }; }
+          catch (e) { const m = String((e as Error)?.message || e); out.onedrive = { ok: false, error: /verlopen|expired|invalid_grant|AADSTS/i.test(m) ? 'Microsoft heeft de toegang ingetrokken. Koppel OneDrive opnieuw.' : m.slice(0, 200) }; }
+        }
+        return json(out);
+      }
       // ───── Verkenner ─────
       case 'od-list': {
         const token = await msToken(db);
