@@ -231,7 +231,8 @@ function purchaseForm(opts = {}) {
       { name: 'brand', label: 'Merk', type: 'html', show: d => d.mode === 'single', html: `<label class="field"><span>Merk</span><select name="brand">${brandOptions(pre.brand || '')}</select></label>` },
       { name: 'model', label: 'Model', type: 'html', show: d => d.mode === 'single', html: `<label class="field"><span>Model</span><select name="model">${modelOptions(pre.brand || '', pre.model || '')}</select></label>` },
       { name: 'reference', label: 'Referentienummer', value: pre.reference, show: d => d.mode === 'single' },
-      { name: 'serial', label: 'Serienummer', show: d => d.mode === 'single' },
+      { name: 'serial', label: 'Serienummer', show: d => d.mode === 'single' && !d.serial_later },
+      { name: 'serial_later', label: 'Serienummer weet ik nog niet: later invullen', type: 'checkbox', show: d => d.mode === 'single' && !d.serial },
       { name: 'year', label: 'Bouwjaar', placeholder: 'bv. 2019 of ca. 1975', show: d => d.mode === 'single' },
       { name: 'condition', label: 'Staat', type: 'select', options: ['', 'Nieuw', 'Als nieuw', 'Zeer goed', 'Goed', 'Redelijk', 'Defect / voor onderdelen'], show: d => d.mode === 'single' },
       { name: 'box_papers', label: 'Box & papieren', type: 'select', options: [['', '—'], ...Object.entries(BOX_PAPERS)], show: d => d.mode === 'single' },
@@ -390,6 +391,20 @@ function maybeAutoBankSync() {
   bankAutoDone = true;
   const last = bankState().last_sync;
   if (!last || Date.now() - new Date(last).getTime() > 6 * 3600e3) bankSync(false, true);
+}
+// Controle van de boekhouding, plus: klopt het saldo in de app met het echte saldo bij Knab?
+function fullCheck(st) {
+  const r = reconcile(st), issues = [...r.issues], bs = bankState();
+  let knab = null;
+  const knabOn = integ && !integ.unavailable ? !!integ.knab?.connected : bs.balance != null; // koppelingen nog niet geladen: ga uit van de laatste Knab-stand
+  if (knabOn && bs.balance != null) {
+    const appBal = bankBalance(st), diff = round2(n(bs.balance) - appBal), open = bankTxs().filter(t => !t.matched).length;
+    knab = { balance: n(bs.balance), diff, open };
+    if (Math.abs(diff) >= 0.01) issues.push({ area: 'Knab', text: `Bij Knab staat ${euro(bs.balance)} op de rekening, maar volgens de app zou er ${euro(appBal)} moeten staan (verschil ${signed(diff)}). Er ontbreekt een boeking in de app, of er staat er een te veel.${open ? ` Verwerk eerst de ${open} Knab-transactie${open === 1 ? '' : 's'} bij Bank.` : ''}` });
+    else if (open) issues.push({ area: 'Knab', text: `${open} Knab-transactie${open === 1 ? ' is' : 's zijn'} nog niet verwerkt bij Bank.` });
+  }
+  if (knabOn && bs.error) issues.push({ area: 'Knab', text: `De Knab-koppeling werkt niet (${bs.error}). Het saldo kan verouderd zijn.` });
+  return { ...r, issues, ok: !issues.length, knab };
 }
 function knabCard() {
   const st = S(), x = integ?.knab, bs = bankState();
@@ -560,13 +575,15 @@ function updateBatch(d, form) {
     `<div class="batch-check">${check}</div>`;
 }
 
+const SERIAL_TASK = 'Serienummer invullen';
+const serialTask = id => items('task').find(t => t.watch_id === id && t.status !== 'done' && String(t.title || '').startsWith(SERIAL_TASK));
 async function saveSingle(d) {
   if (!d.brand || d.brand === '__new' || !d.model || d.model === '__new') { toast('Kies een merk en model', 'bad'); return false; }
   await addToCatalog(d.brand, d.model);
   const total = round2(n(d.purchase_price) + n(d.extra_costs));
   const [photo_path, receipt_path] = await Promise.all([uploadPhoto(d.photo), d.receipt ? uploadReceipt(d.receipt) : (d._receipt_path || null)]);
   const w = await store.insert('watches', {
-    brand: d.brand.trim(), model: d.model.trim(), reference: d.reference, serial: d.serial, year: d.year,
+    brand: d.brand.trim(), model: d.model.trim(), reference: d.reference, serial: d.serial_later ? null : d.serial, year: d.year,
     condition: d.condition, box_papers: d.box_papers || null, notes: d.notes, photo_path, receipt_path,
     status: d.status, purchase_date: d.purchase_date, purchase_platform: d.platform, seller: d.seller,
     purchase_price: n(d.purchase_price), extra_costs: n(d.extra_costs), total_cost: total,
@@ -575,6 +592,7 @@ async function saveSingle(d) {
     history: hist(null, `Ingekocht via ${d.platform} voor ${euro(total)}`, d.purchase_date),
   });
   if (d.payment === 'paid') await addBank({ date: d.purchase_date, description: `Inkoop ${wname(w)}`, amount: -total, type: 'purchase', reference_id: `purchase:${w.id}` });
+  if (d.serial_later) await saveItem('task', null, { title: `${SERIAL_TASK}: ${wname(w)}`, status: 'todo', owner: store.user.name, priority: 'normal', area: 'Inkoop', watch_id: w.id, notes: 'Bij het inkopen op "later invullen" gezet. Vul het in via Bewerken bij het horloge; deze taak gaat dan vanzelf op klaar.' });
   toast(`${wname(w)} toegevoegd`);
   return { table: 'watches', id: w.id };
 }
@@ -790,6 +808,7 @@ function editWatchForm(id) {
     ],
     onSubmit: async d => {
       const patch = { ...d }; delete patch.photo; delete patch.receipt;
+      if (String(d.serial || '').trim() && serialTask(w.id)) await saveItem('task', serialTask(w.id).id, { status: 'done', done_at: today() });
       for (const k of ['estimated_value', 'purchase_price', 'extra_costs', 'sale_price', 'sale_costs']) if (k in patch) patch[k] = round2(patch[k]);
       if (patch.extra_costs < 0) { toast('Extra kosten kunnen niet negatief zijn', 'bad'); return false; }
       patch.extra_costs = round2(patch.extra_costs + cap);
@@ -1105,7 +1124,7 @@ async function watchDetail(id) {
     <div class="detail-grid">
       <div class="photo big" data-photo="${esc(w.photo_path || '')}"><span>${esc(w.brand?.[0] || '◷')}</span></div>
       <div>
-        ${(() => { const r = row('Referentie', esc(w.reference)) + row('Serienummer', esc(w.serial)) + row('Bouwjaar', esc(w.year)) + row('Staat', esc(w.condition)) + row('Box & papieren', BOX_PAPERS[w.box_papers]); return r ? `<h3>Horloge</h3>${r}` : ''; })()}
+        ${(() => { const r = row('Referentie', esc(w.reference)) + row('Serienummer', w.serial ? esc(w.serial) : serialTask(w.id) ? '<button class="chip warn" data-action="edit-watch" data-id="' + w.id + '">Nog invullen</button>' : '') + row('Bouwjaar', esc(w.year)) + row('Staat', esc(w.condition)) + row('Box & papieren', BOX_PAPERS[w.box_papers]); return r ? `<h3>Horloge</h3>${r}` : ''; })()}
         <h3>Inkoop</h3>
         ${row('Datum', fdate(w.purchase_date))}${row('Platform', esc(w.purchase_platform))}${row('Verkoper', esc(w.seller))}
         ${row('Inkoopprijs', euro(w.purchase_price))}${row(batch ? 'Aandeel bundelkosten' : 'Extra kosten bij inkoop', euro(n(w.extra_costs) - cap))}${cap ? row('Kosten achteraf', `<button class="link" data-go="financien/expenses">${euro(cap)}</button>`) : ''}${row('Kostprijs', `<span class="big-num">${euro(w.total_cost)}</span>`)}
@@ -1220,9 +1239,9 @@ const pages = {
     const pend = pendingPayments(st), recv = pend.filter(p => p.direction === 'in').reduce((a, p) => a + p.amount, 0), pay = pend.filter(p => p.direction === 'out').reduce((a, p) => a + p.amount, 0);
     const bal = bankBalance(st), acts = actionItems(st);
     const recent = [...st.watches].sort((a, b) => String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at))).slice(0, 6);
-    const rc = reconcile(st), owed = vatOwed(st);
+    const rc = fullCheck(st), owed = vatOwed(st);
     return head('Financieel overzicht', `Stand van zaken ${y.label}${isOfficial(st.settings) ? '' : ' · nog geen officieel bedrijf: zonder btw en inkomstenbelasting'}`) + `
-      <a class="check-banner ${rc.ok ? 'ok' : 'bad'}" data-go="financien/check">${rc.ok ? '✓ De boekhouding sluit: bank, voorraad, openstaande posten en resultaat kloppen met elkaar.' : `⚠︎ De controle vond ${rc.issues.length} ${rc.issues.length === 1 ? 'punt' : 'punten'} om na te kijken.`} <span>Controle ›</span></a>
+      <a class="check-banner ${rc.ok ? 'ok' : 'bad'}" data-go="financien/check">${rc.ok ? `✓ De boekhouding sluit: ${rc.knab ? 'het saldo klopt met Knab, en ' : ''}bank, voorraad, openstaande posten en resultaat kloppen met elkaar.` : `⚠︎ De controle vond ${rc.issues.length} ${rc.issues.length === 1 ? 'punt' : 'punten'} om na te kijken.`} <span>Controle ›</span></a>
       <section class="stats">
         ${stat(`Resultaat ${y.label}`, signed(c.result), `${c.soldCount} verkocht · omzet ${euro(c.revenue)}`, 'data-go="reports"', () => resultLines(c, st.settings))}
         ${stat('Voorraad', euro(all.stock), `${all.stockCount} ${all.stockCount === 1 ? 'horloge' : 'horloges'} · geschat ${euro(all.stockEstimated)}`, 'data-go="stock"', () => sLines([['Kostprijs voorraad', euro(all.stock)], ['Geschatte waarde', euro(all.stockEstimated)], ['Verwachte meerwaarde', signed(all.stockEstimated - all.stock), 'sub']]) + sHead('Horloges') + sList(st.watches.filter(w => ACTIVE.includes(w.status)).sort((a, b) => n(b.total_cost) - n(a.total_cost)).map(w => sWatch(w, euro(w.total_cost), `${STATUS[w.status] || w.status}${w.estimated_value ? ` · geschat ${euro(w.estimated_value)}` : ''}`)), 'Geen horloges op voorraad.'))}
@@ -2277,7 +2296,7 @@ function launcher() {
     website: `${S().watches.filter(w => w.web_published && w.status !== 'sold').length} online · ${(S().web_bids || []).filter(b => b.status === 'received').length} nieuwe biedingen · ${webOpen().length} ${webOpen().length === 1 ? 'aanbieding' : 'aanbiedingen'} open`,
     instellingen: `Ingelogd als ${me}`,
   };
-  const rc = reconcile(st);
+  const rc = fullCheck(st);
   const badge = { financien: rc.ok ? pendingPayments(st).length : '!', taken: late, documenten: missingReceipts(st).length, website: (st.web_submissions || []).filter(x => ['received', 'accepted'].includes(x.status)).length + (st.web_bids || []).filter(x => x.status === 'received').length };
   const h = new Date().getHours(), greet = h < 6 ? 'Goedenacht' : h < 12 ? 'Goedemorgen' : h < 18 ? 'Goedemiddag' : 'Goedenavond';
   return `<div class="launch">
@@ -2483,13 +2502,13 @@ function docForm(id, preset = {}) {
 
 Object.assign(pages, {
   check() {
-    const st = S(), r = reconcile(st);
+    const st = S(), r = fullCheck(st);
     const line = (l, v, cls = '') => `<div class="statement-row ${cls}"><span>${l}</span><b>${v}</b></div>`;
     return head('Controle', 'Rekent na of alle boekingen op elkaar aansluiten. Deze controle draait automatisch bij elke wijziging.') + `
-      <div class="check-banner big ${r.ok ? 'ok' : 'bad'}">${r.ok ? '✓ Alles klopt. De boekhouding sluit tot op de cent.' : `⚠︎ ${r.issues.length} ${r.issues.length === 1 ? 'punt' : 'punten'} om na te kijken. Zie de lijst hieronder.`}</div>
+      <div class="check-banner big ${r.ok ? 'ok' : 'bad'}">${r.ok ? `✓ Alles klopt. De boekhouding sluit tot op de cent${r.knab ? ' en het saldo is gelijk aan dat bij Knab' : ''}.` : `⚠︎ ${r.issues.length} ${r.issues.length === 1 ? 'punt' : 'punten'} om na te kijken. Zie de lijst hieronder.`}</div>
       <section class="cols">
         <div class="card"><div class="card-head"><h2>Wat LUMAR heeft</h2></div><div class="statement">
-          ${line('Banksaldo', euro(r.bank))}${line('Voorraad tegen kostprijs', euro(r.stock))}${line('Nog te ontvangen', euro(r.receivable))}
+          ${line('Banksaldo', euro(r.bank))}${r.knab ? line(`Echt saldo bij Knab${Math.abs(r.knab.diff) >= 0.01 ? ` <span class="bad">(${signed(r.knab.diff)})</span>` : ' ✓'}`, euro(r.knab.balance), 'muted-row') : ''}${line('Voorraad tegen kostprijs', euro(r.stock))}${line('Nog te ontvangen', euro(r.receivable))}
           ${line('Nog te betalen', `− ${euro(r.payable)}`)}${line('Btw nog af te dragen', `− ${euro(r.vat)}`)}${line('Totaal', euro(r.assets), 'total')}
         </div></div>
         <div class="card"><div class="card-head"><h2>Waar dat vandaan komt</h2></div><div class="statement">
@@ -2618,11 +2637,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 58;
+const APP_VERSION = 59;
 const APP_BUILD = '2026-12-26';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [59, '2026-12-26', 'Controle vergelijkt nu ook met het echte saldo bij Knab: wijkt dat af, dan zegt de app niet meer dat de boekhouding sluit. Bij inkopen kun je het serienummer op "later invullen" zetten; je krijgt dan een taak die vanzelf afgaat als je het invult.'],
   [58, '2026-12-26', 'Koppelingen laten nu zien als een koppeling niet meer werkt (rood "Werkt niet" met de reden en een knop Opnieuw koppelen). De app controleert OneDrive echt, niet alleen of hij ooit gekoppeld is, en meldt het ook bij Instellingen.'],
   [57, '2026-12-20', 'Nieuw cijfer: marge (verkoopprijs min inkoopprijs), bij elk verkocht horloge en op Verkopen. Alle cijferboxen bovenaan de pagina\'s zijn aan te tikken: je ziet hoe het getal is opgebouwd en welke horloges of boekingen erin zitten.'],
   [56, '2026-12-13', 'Geschiedenis van een horloge is rustiger (herhalingen samengevoegd). Datum van binnenkomst kiezen en achteraf aanpassen; dagen in bezit tellen pas vanaf binnenkomst.'],
@@ -3539,7 +3559,7 @@ function showApp() {
   if (qs.get('connected')) { toast(({ onedrive: 'OneDrive', instagram: 'Instagram', tiktok: 'TikTok', knab: 'Knab' }[qs.get('connected')] || 'Koppeling') + ' is gekoppeld'); if (qs.get('connected') === 'knab') { bankAutoDone = true; setTimeout(() => loadIntegrations().then(() => bankSync(true)), 800); } history.replaceState(null, '', location.pathname + location.hash); }
   if (qs.get('koppelfout')) { toast('Koppelen mislukt: ' + qs.get('koppelfout'), 'bad'); history.replaceState(null, '', location.pathname + location.hash); }
   go(location.hash.slice(1) || 'home');
-  loadIntegrations().then(() => { if (route.mod === 'instellingen' || ['inbox', 'tiktok', 'instagram', 'bank'].includes(route.page)) render(); });
+  loadIntegrations().then(() => render());
   loadTeam().then(() => { if (route.mod === 'instellingen') render(); });
   loadDevices().then(() => { if (route.mod === 'instellingen') render(); });
   store.onPresence = () => { if (['settings', 'set-team'].includes(route.page) && !$('#modalRoot').children.length && !document.activeElement?.matches('input,select,textarea')) render(); };
