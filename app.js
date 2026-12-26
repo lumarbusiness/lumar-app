@@ -394,6 +394,33 @@ function maybeAutoBankSync() {
   if (!last || Date.now() - new Date(last).getTime() > 6 * 3600e3) bankSync(false, true);
 }
 // Controle van de boekhouding, plus: klopt het saldo in de app met het echte saldo bij Knab?
+// Geldstroom: waar zit het geld van LUMAR nu?
+function moneyFlow(st, rc) {
+  const pend = pendingPayments(st);
+  const sumK = k => round2(pend.filter(p => p.direction === 'in' && p.kind === k).reduce((a, p) => a + p.amount, 0));
+  const cost = f => round2(st.watches.filter(f).reduce((a, w) => a + n(w.total_cost), 0));
+  const inc = st.watches.filter(w => w.status === 'incoming');
+  const sale = sumK('sale'), refund = sumK('refund'), other = round2(rc.receivable - sale - refund);
+  const segs = [
+    { key: 'bank', label: 'Op de bank', value: Math.max(0, rc.bank), color: '#4f9a6c', sub: rc.knab ? (Math.abs(rc.knab.diff) < 0.01 ? 'klopt met Knab ✓' : `Knab: ${euro(rc.knab.balance)}`) : 'zakelijke rekening', go: 'financien/bank' },
+    { key: 'stock', label: 'In horloges', value: cost(w => w.status === 'in_stock' || w.status === 'customer_returning'), color: '#b08d4f', sub: `${st.watches.filter(w => w.status === 'in_stock').length} op voorraad`, go: 'voorraad/stock' },
+    { key: 'incoming', label: 'Onderweg naar ons', value: cost(w => w.status === 'incoming'), color: '#d8c08e', sub: inc.length ? inc.map(w => w.model).slice(0, 2).join(', ') : '', go: 'voorraad/stock' },
+    { key: 'sale', label: 'Nog te ontvangen van kopers', value: sale, color: '#6f86c0', sub: `${pend.filter(p => p.kind === 'sale').length} verkoop${pend.filter(p => p.kind === 'sale').length === 1 ? '' : 'en'}`, go: 'financien/bank' },
+    { key: 'refund', label: 'Terug van verkopers', value: refund, color: '#b67f6e', sub: 'retouren', go: 'financien/bank' },
+    { key: 'other', label: 'Overig te ontvangen', value: Math.max(0, other), color: '#9a9384', sub: '', go: 'financien/bank' },
+  ].filter(x => x.value > 0.004);
+  const total = round2(segs.reduce((a, x) => a + x.value, 0));
+  return { segs, total, owe: round2(rc.payable + rc.vat), negBank: rc.bank < 0 ? rc.bank : 0, soon: round2(rc.bank + rc.receivable - rc.payable - rc.vat) };
+}
+function flowBar(f) {
+  if (!f.total) return '';
+  return `<section class="card flow">
+    <div class="flow-head"><div><span class="eyebrow">Waar het geld nu zit</span><div class="flow-total">${euro(f.total)}</div></div>
+      <div class="muted small flow-note">Na alle openstaande posten: <b>${euro(f.soon)}</b> op de bank${f.owe ? ` · nog te betalen ${euro(f.owe)}` : ''}${f.negBank ? ` · <span class="bad">bank staat rood: ${euro(f.negBank)}</span>` : ''}</div></div>
+    <div class="flow-bar" role="img" aria-label="${f.segs.map(x => `${x.label} ${euro(x.value)}`).join(', ')}">${f.segs.map(x => `<span style="flex:${x.value};background:${x.color}" title="${esc(x.label)}: ${euro(x.value)}"></span>`).join('')}</div>
+    <div class="flow-legend">${f.segs.map(x => `<a data-go="${x.go}"><span class="flow-dot" style="background:${x.color}"></span><span><small>${esc(x.label)}</small><b>${euro(x.value)}</b>${x.sub ? `<em>${esc(x.sub)} · ${Math.round(x.value / f.total * 100)}%</em>` : `<em>${Math.round(x.value / f.total * 100)}%</em>`}</span></a>`).join('')}</div>
+  </section>`;
+}
 function fullCheck(st) {
   const r = reconcile(st), issues = [...r.issues], bs = bankState();
   let knab = null;
@@ -1301,7 +1328,7 @@ const pages = {
     const pend = pendingPayments(st), recv = pend.filter(p => p.direction === 'in').reduce((a, p) => a + p.amount, 0), pay = pend.filter(p => p.direction === 'out').reduce((a, p) => a + p.amount, 0);
     const bal = bankBalance(st), acts = actionItems(st);
     const recent = [...st.watches].sort((a, b) => String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at))).slice(0, 6);
-    const rc = fullCheck(st), owed = vatOwed(st);
+    const rc = fullCheck(st), owed = vatOwed(st), flow = moneyFlow(st, rc);
     return head('Financieel overzicht', `Stand van zaken ${y.label}${isOfficial(st.settings) ? '' : ' · nog geen officieel bedrijf: zonder btw en inkomstenbelasting'}`) + `
       <a class="check-banner ${rc.ok ? 'ok' : 'bad'}" data-go="financien/check">${rc.ok ? `✓ De boekhouding sluit: ${rc.knab ? 'het saldo klopt met Knab, en ' : ''}bank, voorraad, openstaande posten en resultaat kloppen met elkaar.` : `⚠︎ De controle vond ${rc.issues.length} ${rc.issues.length === 1 ? 'punt' : 'punten'} om na te kijken.`} <span>Controle ›</span></a>
       <section class="stats">
@@ -1310,6 +1337,7 @@ const pages = {
         ${stat('Banksaldo', euro(bal), `verwacht ${euro(bal + recv - pay)}`, 'data-go="bank"', () => bankInfo(st, bal, recv, pay))}
         ${stat('Openstaand', `<span class="good">+${euro(recv)}</span> <span class="bad">−${euro(pay)}</span>`, `te ontvangen / te betalen${vatOn(st.settings) ? ` · btw af te dragen ${euro(owed)}` : ''}`, 'data-go="bank"', () => pendInfo(pend))}
       </section>
+      ${flowBar(flow)}
       <section class="cols">
         <div class="card"><div class="card-head"><h2>Actie nodig</h2><span class="badge">${acts.length}</span></div>
           ${acts.length ? `<ul class="list">${acts.slice(0, 8).map(a => `<li ${a.watchId ? `data-action="watch" data-id="${a.watchId}"` : a.kind === 'receipt' ? `data-action="receipt-add" data-table="${a.table}" data-id="${a.recordId}"` : a.kind === 'vat' ? 'data-go="financien/vat"' : 'data-go="bank"'}><div><b>${esc(a.description)}</b><small>${a.reason} · ${fdate(a.date)}</small></div>${a.amount !== undefined ? `<span class="${a.direction === 'in' ? 'good' : 'bad'}">${a.direction === 'in' ? '+' : '−'}${euro(a.amount)}</span>` : '<span class="chev">›</span>'}</li>`).join('')}</ul>` : empty('Alles is bijgewerkt.')}
@@ -1413,6 +1441,51 @@ const pages = {
       </section>
       <section class="card flush"><div class="card-head pad"><h2>Mutaties</h2></div>
         ${entries.length ? `<table class="table"><thead><tr><th>Datum</th><th>Omschrijving</th><th>Soort</th><th class="r">Bedrag</th><th></th></tr></thead><tbody>${entries.map(e => `<tr data-action="bank-open" data-id="${e.id}" class="clickable"><td>${fdate(e.date)}</td><td>${esc(e.description)}</td><td><span class="chip">${BANK_TYPES[e.type] || e.type}</span></td><td class="r">${signed(e.amount)}</td><td class="r">${knabLinked.has(e.id) ? '<span class="chip knab" title="Gekoppeld aan een Knab-transactie">Knab ✓</span>' : manual.includes(e.type) && !e.reference_id ? `<button class="x" data-action="delete-bank" data-id="${e.id}" title="Verwijderen">×</button>` : ''}</td></tr>`).join('')}</tbody></table>` : empty('Nog geen mutaties. Begin met de eerste storting van jullie startkapitaal.', '<button class="btn primary" data-action="bank-entry">＋ Storting</button>')}
+      </section>`;
+  },
+
+  balans() {
+    const st = S(), r = fullCheck(st), pend = pendingPayments(st), caps = partnerCapital(st);
+    const sumK = k => round2(pend.filter(p => p.direction === 'in' && p.kind === k).reduce((a, p) => a + p.amount, 0));
+    const recvSale = sumK('sale'), recvRefund = sumK('refund'), recvOther = round2(r.receivable - recvSale - recvRefund);
+    const inc = st.watches.filter(w => w.status === 'incoming'), back = st.watches.filter(w => w.status === 'customer_returning');
+    const stockIn = round2(st.watches.filter(w => w.status === 'in_stock').reduce((a, w) => a + n(w.total_cost), 0));
+    const stockInc = round2(inc.reduce((a, w) => a + n(w.total_cost), 0)), stockBack = round2(r.stock - stockIn - stockInc);
+    const totA = round2(r.bank + r.stock + r.receivable), totP = round2(r.equity + r.payable + r.vat);
+    const line = (l, v, cls = '', sub = '') => `<div class="statement-row ${cls}"><span>${l}${sub ? ` <small class="muted">${sub}</small>` : ''}</span><b>${v}</b></div>`;
+    const grp = t => `<div class="bal-grp">${t}</div>`;
+    const stockList = () => sList(st.watches.filter(w => ACTIVE.includes(w.status)).map(w => sWatch(w, euro(w.total_cost), STATUS[w.status] || w.status)), 'Geen voorraad.');
+    const today_ = fdate(today());
+    return head('Balans', `Wat LUMAR bezit, en van wie dat geld is · per ${today_}`, '<button class="btn" data-action="print-balans">Afdrukken / pdf</button>') + `
+      <div class="bal-grid">
+        <section class="card"><div class="card-head"><h2>Activa</h2><span class="muted small">wat LUMAR heeft</span></div>
+          <div class="statement">
+            ${grp('Vlottende activa')}
+            ${line('Voorraad horloges', euro(r.stock), '', `tegen kostprijs · ${st.watches.filter(w => ACTIVE.includes(w.status)).length} st.`)}
+            ${stockInc ? line('&nbsp;&nbsp;waarvan onderweg', euro(stockInc), 'muted-row') : ''}${stockBack > 0.004 ? line('&nbsp;&nbsp;waarvan retour van klant onderweg', euro(stockBack), 'muted-row') : ''}
+            ${line('Te ontvangen van kopers', euro(recvSale))}
+            ${line('Te ontvangen van verkopers', euro(recvRefund), '', 'retouren')}
+            ${Math.abs(recvOther) > 0.004 ? line('Overige vorderingen', euro(recvOther)) : ''}
+            ${grp('Liquide middelen')}
+            ${line('Bank (zakelijke rekening)', euro(r.bank), '', r.knab ? (Math.abs(r.knab.diff) < 0.01 ? '<span class="good">✓ klopt met Knab</span>' : `<span class="bad">Knab: ${euro(r.knab.balance)}</span>`) : '')}
+            ${line('Totaal activa', euro(totA), 'total')}
+          </div></section>
+        <section class="card"><div class="card-head"><h2>Passiva</h2><span class="muted small">van wie het is</span></div>
+          <div class="statement">
+            ${grp('Eigen vermogen')}
+            ${caps.map(c => line(`Kapitaal ${esc(c.partner)}`, euro(c.capital), '', `${euro(c.deposits)} gestort${c.privatePaid ? ` + ${euro(c.privatePaid)} voorgeschoten` : ''}${c.withdrawals ? ` − ${euro(c.withdrawals)} opgenomen` : ''} ${c.profitShare < 0 ? '−' : '+'} ${euro(Math.abs(c.profitShare))} winstaandeel (${c.share}%)`)).join('')}
+            ${line('&nbsp;&nbsp;waarvan resultaat tot nu toe', signed(r.result), 'muted-row')}
+            ${grp('Vreemd vermogen')}
+            ${line('Nog te betalen', euro(r.payable))}
+            ${line('Btw af te dragen', euro(r.vat), '', vatOn(st.settings) ? '' : 'nog geen officieel bedrijf')}
+            ${line('Totaal passiva', euro(totP), 'total')}
+          </div></section>
+      </div>
+      <section class="stats">
+        ${stat('Balans', Math.abs(totA - totP) < 0.01 ? '<span class="good">✓ Sluit</span>' : `<span class="bad">${signed(totA - totP)}</span>`, Math.abs(totA - totP) < 0.01 ? 'activa = passiva' : 'activa en passiva verschillen', 'data-go="financien/check"', () => sLines([['Totaal activa', euro(totA)], ['Totaal passiva', euro(totP)], ['Verschil', signed(round2(totA - totP)), 'total']]))}
+        ${stat('Solvabiliteit', totA ? `${Math.round(r.equity / totA * 100)}%` : '—', 'eigen vermogen ÷ totaal', '', () => '<p class="muted">Welk deel van alles wat LUMAR bezit van de vennoten zelf is. Hoe hoger, hoe minder schulden. Boven de 30% geldt meestal als gezond.</p>')}
+        ${stat('Direct beschikbaar', euro(r.bank), `binnenkort ${euro(round2(r.bank + r.receivable - r.payable - r.vat))}`, 'data-go="financien/bank"', () => sLines([['Op de bank', euro(r.bank)], ['+ Te ontvangen', euro(r.receivable)], ['− Te betalen', euro(r.payable)], ['− Btw af te dragen', euro(r.vat)], ['Binnenkort beschikbaar', euro(round2(r.bank + r.receivable - r.payable - r.vat)), 'total']]))}
+        ${stat('Voorraad', euro(r.stock), `${inc.length} onderweg${back.length ? ` · ${back.length} retour` : ''}`, 'data-go="voorraad/stock"', stockList)}
       </section>`;
   },
 
@@ -1548,6 +1621,7 @@ const pages = {
     const st = S(), it = m => (st.items || []).filter(i => i.module === m).length;
     const rows = [['Horloges', st.watches.length], ['Bestellingen (bundels)', st.purchase_batches.length], ['Verkocht', st.watches.filter(w => w.status === 'sold').length], ['Uitgaven', st.expenses.length], ['Bankmutaties in de app', st.bank_entries.length], ['Knab-transacties', bankTxs().length], ['Mails', it('mail')], ['Documenten', it('doc')], ['Ideeën', it('idea')], ['Wishlist', it('wish')], ['Taken', it('task')], ['Posts', it('post')]];
     return head('Gegevens & app', 'Wat er in LUMAR staat, exporteren, en wat er nieuw is.') + `
+      <section class="card"><div class="card-head"><h2>Weergave</h2></div><p class="muted">Licht, donker, of automatisch zoals je telefoon of computer staat ingesteld. Geldt per apparaat.</p>${themeSwitch()}</section>
       <section class="card"><div class="card-head"><h2>Jullie gegevens</h2><button class="btn small" data-action="export">↓ Exporteren (CSV)</button></div>
         <div class="data-grid">${rows.map(([l, v]) => `<div><span class="muted small">${l}</span><b>${v}</b></div>`).join('')}</div>
         <p class="muted small-note">Alles staat in een beveiligde Supabase-database in Europa (Ierland). Bonnen en documenten worden daarnaast in OneDrive bewaard.</p>
@@ -1575,6 +1649,96 @@ function centerIn(box, sel) {
   const el = box?.querySelector(sel); if (!el) return;
   box.scrollLeft = Math.max(0, el.offsetLeft - (box.clientWidth - el.offsetWidth) / 2);
 }
+// ───────────── Commandobalk (⌘K / Ctrl+K) ─────────────
+function fireAction(action, data = {}) {
+  const b = document.createElement('button'); b.hidden = true; b.dataset.action = action;
+  for (const [k, v] of Object.entries(data)) b.dataset[k] = v;
+  $('#main').append(b); b.click(); b.remove();
+}
+const normQ = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+function cmdResults(q) {
+  const st = S(), nq = normQ(q).trim(), words = nq.split(/\s+/).filter(Boolean);
+  const hit = hay => { const h = normQ(hay); return words.every(w => h.includes(w)); };
+  const score = (title, hay) => { const t = normQ(title); return (t.startsWith(nq) ? 3 : 0) + (t.includes(nq) ? 2 : 0) + (hit(hay) ? 1 : 0); };
+  const out = [];
+  const add = (group, title, sub, right, run, hay = '', icon = '→') => out.push({ group, title, sub, right, run, hay: `${title} ${sub} ${hay}`, icon });
+  // Snel invoeren: "uitgave 6,95 verzending"
+  const m = /^(uitgave|kosten|kost)\s+(\d+(?:[.,]\d{1,2})?)\s*(.*)$/i.exec(q.trim());
+  if (m) { const amt = +m[2].replace(',', '.'); add('Snel', `Uitgave van ${euro(amt)} toevoegen`, m[3] ? `“${m[3]}”` : 'omschrijving vul je nog in', '', () => expenseForm({ amount: amt, description: m[3] || '' }), q, '＋'); }
+  // Horloges
+  for (const w of st.watches) {
+    const hay = [w.brand, w.model, w.reference, w.serial, w.seller, w.buyer, STATUS[w.status]].join(' ');
+    if (words.length && !hit(hay)) continue;
+    const right = w.status === 'sold' ? signed(watchProfit(w, st.settings)) : euro(w.total_cost);
+    add('Horloges', wname(w), `${STATUS[w.status] || w.status}${w.reference ? ' · ' + w.reference : ''}${w.sale_date ? ' · verkocht ' + fdate(w.sale_date) : w.purchase_date ? ' · ' + fdate(w.purchase_date) : ''}`, right, () => watchDetail(w.id), hay, '◷');
+    if (words.length) {
+      if (w.status === 'in_stock') add('Acties', `Verkoop registreren: ${wname(w)}`, 'Voorraad', '', () => saleForm(w.id), hay, '＋');
+      if (w.status === 'incoming') { add('Acties', `Binnen melden: ${wname(w)}`, 'Voorraad', '', () => fireAction('arrive', { id: w.id }), hay, '✓'); add('Acties', `Track & trace: ${wname(w)}`, 'Verzending', '', () => trackForm(w.id), hay, '📦'); }
+    }
+  }
+  // Openstaande betalingen
+  for (const p of pendingPayments(st)) {
+    if (words.length && !hit(p.description + ' ontvangst betaling openstaand')) continue;
+    add('Openstaand', `${p.direction === 'in' ? 'Ontvangst' : 'Betaling'} verwerken: ${p.description}`, `${p.direction === 'in' ? 'te ontvangen' : 'te betalen'} · ${fdate(p.date)}`, `<span class="${p.direction === 'in' ? 'good' : 'bad'}">${p.direction === 'in' ? '+' : '−'}${euro(p.amount)}</span>`, () => fireAction('settle', { id: p.id }), 'bank', '⇄');
+  }
+  // Vaste acties
+  const acts = [['Inkoop toevoegen', 'purchase', 'horloge kopen inkoop nieuw'], ['Bon scannen', 'scan-receipt', 'bon factuur scannen foto'], ['Uitgave toevoegen', 'expense', 'kosten uitgave'], ['Bankmutatie toevoegen', 'bank-entry', 'storting opname bank mutatie'], ['Taak toevoegen', 'task', 'taak todo'], ['Post plannen', 'post', 'instagram tiktok post content'], ['Idee toevoegen', 'idea', 'idee'], ['Uren schrijven', 'hours-add', 'uren tijd'], ['Document toevoegen', 'doc', 'document contract pdf']];
+  for (const [t, a, h] of acts) if (!words.length || hit(t + ' ' + h)) add('Acties', t, '', '', () => fireAction(a), h, '＋');
+  add('Acties', document.documentElement.dataset.theme === 'dark' ? 'Lichte modus aanzetten' : 'Donkere modus aanzetten', 'Weergave', '', () => { try { localStorage.setItem(THEME_KEY, document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); } catch {} applyTheme(); render(); }, 'thema donker licht dark mode weergave', '◐');
+  // Pagina's
+  add('Ga naar', 'Start', 'Overzicht van alles', '', () => go('home'), 'home begin', '→');
+  for (const [k, mod] of Object.entries(MODULES)) for (const [pk, l] of pagesOf(k)) add('Ga naar', l, mod.name, '', () => go(`${k}/${pk}`), `${mod.name} ${k} ${pk}`, '→');
+  // Mails
+  if (words.length) for (const ml of items('mail').filter(x => hit(`${x.subject} ${x.from}`)).slice(0, 6)) add('Mails', ml.subject || '(geen onderwerp)', `${ml.from || ''}${ml.date ? ' · ' + fdate(String(ml.date).slice(0, 10)) : ''}`, '', () => fireAction('mail-open', { id: ml.id }), '', '✉');
+  // Filteren en sorteren
+  let list = words.length ? out.filter(x => x.group === 'Snel' || hit(x.hay)) : out.filter(x => ['Openstaand', 'Acties'].includes(x.group) || (x.group === 'Ga naar' && x.sub === (MODULES[route.mod]?.name)));
+  if (words.length) list = list.map(x => ({ ...x, s: score(x.title, x.hay) + (x.group === 'Snel' ? 10 : 0) })).sort((a, b) => b.s - a.s);
+  const order = ['Snel', 'Horloges', 'Acties', 'Openstaand', 'Ga naar', 'Mails'], groups = {};
+  for (const x of list) { (groups[x.group] ||= []); if (groups[x.group].length < (words.length ? 6 : 8)) groups[x.group].push(x); }
+  return order.filter(g => groups[g]).flatMap(g => groups[g]);
+}
+let cmdOpen = null;
+function openCommand() {
+  if (cmdOpen) return;
+  const dlg = openDialog(`<div class="cmdk"><div class="cmdk-in"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input type="search" placeholder="Zoek of doe iets… bijv. “seastar” of “uitgave 6,95 verzending”" aria-label="Zoeken of een actie kiezen" autocomplete="off" spellcheck="false"><button class="x" data-close aria-label="Sluiten">esc</button></div>
+    <div class="cmdk-list" role="listbox"></div>
+    <div class="cmdk-foot"><span>↑↓ kiezen</span><span>↵ openen</span><span>esc sluiten</span></div></div>`, 'cmdk-dlg');
+  cmdOpen = dlg;
+  const inp = $('input', dlg), listEl = $('.cmdk-list', dlg);
+  let res = [], sel = 0;
+  const draw = () => {
+    res = cmdResults(inp.value); sel = Math.min(sel, Math.max(0, res.length - 1));
+    let g = '';
+    listEl.innerHTML = res.length ? res.map((x, i) => `${x.group !== g ? `<div class="cmdk-g">${esc(g = x.group)}</div>` : ''}<button type="button" class="cmdk-it ${i === sel ? 'on' : ''}" data-i="${i}" role="option" aria-selected="${i === sel}"><span class="cmdk-ico">${x.icon}</span><span class="cmdk-t"><b>${esc(x.title)}</b>${x.sub ? `<small>${esc(x.sub)}</small>` : ''}</span>${x.right ? `<span class="cmdk-r">${x.right}</span>` : ''}</button>`).join('') : '<p class="muted cmdk-none">Niets gevonden. Probeer een merk, model, referentie of een actie.</p>';
+    listEl.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+  };
+  const runSel = i => { const x = res[i]; if (!x) return; dlg.close(); setTimeout(() => x.run(), 30); };
+  inp.addEventListener('input', () => { sel = 0; draw(); });
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(res.length - 1, sel + 1); draw(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(0, sel - 1); draw(); }
+    else if (e.key === 'Enter') { e.preventDefault(); runSel(sel); }
+  });
+  listEl.addEventListener('click', e => { const b = e.target.closest('.cmdk-it'); if (b) runSel(+b.dataset.i); });
+  dlg.addEventListener('close', () => { cmdOpen = null; });
+  draw(); setTimeout(() => inp.focus(), 20);
+}
+document.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k' && store?.user) { e.preventDefault(); cmdOpen ? cmdOpen.close() : openCommand(); }
+});
+
+// ───────────── Weergave: licht / donker / automatisch ─────────────
+const THEME_KEY = 'lumar-theme';
+const themePref = () => { try { return localStorage.getItem(THEME_KEY) || 'light'; } catch { return 'light'; } };
+function applyTheme() {
+  const p = themePref(), dark = p === 'dark' || (p === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#0b0a08' : '#14130f');
+}
+applyTheme();
+try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (themePref() === 'auto') applyTheme(); }); } catch {}
+const themeSwitch = () => `<div class="theme-switch" role="group" aria-label="Weergave">${[['light', 'Licht'], ['dark', 'Donker'], ['auto', 'Auto']].map(([k, l]) => `<button type="button" class="${themePref() === k ? 'on' : ''}" data-action="theme" data-value="${k}" aria-pressed="${themePref() === k}">${l}</button>`).join('')}</div>`;
 function render() {
   if (!store?.user) return;
   const home = route.mod === 'home';
@@ -1650,7 +1814,7 @@ const icon = (k, cls = '') => `<svg class="ico ${cls}" viewBox="0 0 24 24" fill=
 
 const MODULES = {
   voorraad: { name: 'Voorraad', desc: 'Horloges, inkoop en verkoop', color: '#8a6a35', pages: [['stock', 'Voorraad'], ['purchases', 'Inkopen'], ['sales', 'Verkopen']], quick: [['purchase', '＋ Inkoop', 'primary'], ['sale', '＋ Verkoop']] },
-  financien: { name: 'Financiën', desc: 'Resultaat, uitgaven, bank en vennoten', color: '#2f6b4f', pages: [['dashboard', 'Overzicht'], ['expenses', 'Uitgaven'], ['bank', 'Bank'], ['reports', 'Rapportages'], ['partners', 'Vennoten'], ['vat', 'Btw-aangifte'], ['tax', 'Belastingen'], ['check', 'Controle']], quick: [['expense', '＋ Uitgave', 'primary'], ['bank-entry', '＋ Mutatie']] },
+  financien: { name: 'Financiën', desc: 'Resultaat, uitgaven, bank en vennoten', color: '#2f6b4f', pages: [['dashboard', 'Overzicht'], ['expenses', 'Uitgaven'], ['bank', 'Bank'], ['reports', 'Rapportages'], ['balans', 'Balans'], ['partners', 'Vennoten'], ['vat', 'Btw-aangifte'], ['tax', 'Belastingen'], ['check', 'Controle']], quick: [['expense', '＋ Uitgave', 'primary'], ['bank-entry', '＋ Mutatie']] },
   marketing: { name: 'Marketing', desc: 'Contentkalender en posts', color: '#9a4a3a', pages: [['mk-overview', 'Overzicht'], ['calendar', 'Kalender'], ['posts', 'Alle posts'], ['instagram', 'Instagram'], ['tiktok', 'TikTok']], quick: [['post', '＋ Post', 'primary']] },
   ideeen: { name: 'Ideeën', desc: 'Ideeënbord en wishlist', color: '#a2802a', pages: [['ideas', 'Ideeënbord'], ['wishlist', 'Wishlist']], quick: [['idea', '＋ Idee', 'primary'], ['wish', '＋ Wens']] },
   taken: { name: 'Taken', desc: 'Wie doet wat, en wanneer', color: '#3c5f8a', pages: [['tasks', 'Takenbord'], ['hours', 'Uren']], quick: [['task', '＋ Taak', 'primary'], ['hours-add', '＋ Uren']] },
@@ -1665,7 +1829,7 @@ function mobileTopHtml() {
   const home = route.mod === 'home', m = MODULES[route.mod];
   const title = home ? `<span class="mtop-word">LUMAR</span>` : `<span class="app-ico" style="--c:${m.color}">${icon(route.mod)}</span><b>${m.name}</b>`;
   return `<div class="mtop-row"><button class="mtop-title" data-action="apps-sheet" aria-label="Andere app kiezen">${title}<span class="mtop-caret">▾</span></button>
-      <a class="avatar" data-go="instellingen" aria-label="Instellingen">${esc(store.user.name[0])}</a></div>
+      <button type="button" class="mtop-search" data-action="cmdk" aria-label="Zoeken"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button><a class="avatar" data-go="instellingen" aria-label="Instellingen">${esc(store.user.name[0])}</a></div>
     ${!home && pagesOf(route.mod).length > 1 ? `<div class="mtabs" role="tablist">${pagesOf(route.mod).map(([k, label]) => `<a data-page="${k}" class="${route.page === k ? 'on' : ''}" role="tab">${label}</a>`).join('')}</div>` : ''}`;
 }
 function mobileBarHtml() {
@@ -1703,6 +1867,7 @@ const meHtml = () => `<div class="me" data-go="instellingen" title="Instellingen
 function sidebarHtml() {
   const home = route.mod === 'home', m = MODULES[route.mod];
   return `<a class="wordmark small" data-go="home">LUMAR<span>Watches</span></a>
+    <button type="button" class="cmdk-btn" data-action="cmdk"><span>Zoeken of doen…</span><kbd>${/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘' : 'Ctrl '}K</kbd></button>
     <nav id="nav">
       <a data-go="home" class="app ${home ? 'on' : ''}"><span class="app-ico">${icon('apps')}</span><span>Start</span></a>
       ${Object.entries(MODULES).map(([k, mod]) => {
@@ -1711,7 +1876,7 @@ function sidebarHtml() {
         ${open ? `<div class="sub">${pagesOf(k).map(([pk, l]) => `<a data-go="${k}/${pk}" class="${pk === route.page ? 'on' : ''}">${l}</a>`).join('')}</div>` : ''}`;
       }).join('')}
     </nav>
-    <div class="sidebar-foot">${meHtml()}</div>`;
+    <div class="sidebar-foot">${themeSwitch()}${meHtml()}</div>`;
 }
 
 // Gegevens van Taken, Ideeën, Marketing en Branding
@@ -3527,6 +3692,9 @@ document.addEventListener('click', async e => {
       case 'sale': inDetail?.close(); saleForm(id); break;
       case 'expense': expenseForm(); break;
       case 'watch': watchDetail(id); break;
+      case 'cmdk': openCommand(); break;
+      case 'theme': try { localStorage.setItem(THEME_KEY, a.dataset.value); } catch {} applyTheme(); render(); break;
+      case 'print-balans': window.print(); break;
       case 'track-add': inDetail?.close(); trackForm(id); break;
       case 'track-edit': inDetail?.close(); trackForm(a.dataset.watch, id); break;
       case 'track-refresh': { const wid = itemById(id)?.watch_id; a.disabled = true; await refreshShipment(id); inDetail?.close(); if (wid) watchDetail(wid); break; }
