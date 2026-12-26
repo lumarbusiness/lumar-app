@@ -939,7 +939,7 @@ tr:hover .od-eye, tr.od-hid .od-eye { opacity: 1; }
   @media (max-width: 860px) { .mbar { background: rgba(24,22,18,.94); } }
 }
 
-/* ═════════════ Computer: menu onderin als zwevend glas (i.p.v. links) ═════════════ */
+/* ═════════════ Computer: menu links als zwevend glas (apps + pagina's) ═════════════ */
 .ddock { display: none; }
 @media (min-width: 861px) {
   .shell { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
@@ -948,24 +948,24 @@ tr:hover .od-eye, tr.od-hid .od-eye { opacity: 1; }
   .sidebar .wordmark.small { padding: 0; font-size: 18px; }
   .sidebar-foot { margin: 0 0 0 auto; display: flex; align-items: center; gap: 12px; }
   .sidebar .me { border-top: 0; padding: 0; }
-  .main { padding-bottom: 170px; }
-  .ddock { position: fixed; left: 16px; right: 16px; bottom: 18px; z-index: 30; display: grid; justify-items: center; gap: 8px; pointer-events: none; }
+  .main { padding-left: 128px; }
+  .shell:has(.ddock-sub) .main { padding-left: 318px; }
+  .ddock { position: fixed; left: 16px; top: 80px; bottom: 16px; z-index: 30; display: flex; flex-direction: row-reverse; justify-content: flex-end; align-items: center; gap: 10px; pointer-events: none; }
   .ddock > * { pointer-events: auto; }
   .dglass { background: linear-gradient(180deg, rgba(255,255,255,.62), rgba(255,255,255,.36));
     -webkit-backdrop-filter: blur(20px) saturate(185%); backdrop-filter: blur(20px) saturate(185%);
-    box-shadow: inset 0 1px 0 rgba(255,255,255,.9), inset 0 0 0 .5px rgba(255,255,255,.5), 0 0 0 .5px rgba(20,19,15,.12), 0 12px 32px rgba(20,19,15,.16); }
-  .ddock-sub { display: flex; gap: 2px; padding: 4px; border-radius: 999px; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
-  .ddock-sub::-webkit-scrollbar { display: none; }
-  .ddock-sub a { flex: none; padding: 7px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 500; color: #2a2620; text-decoration: none; cursor: pointer; white-space: nowrap; transition: background .15s; }
-  .ddock-sub a:hover { background: rgba(255,255,255,.6); }
-  .ddock-sub a.on { background: var(--ink); color: #f5f2ea; }
-  .ddock-apps { display: flex; gap: 2px; padding: 6px; border-radius: 28px; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.9), inset 0 0 0 .5px rgba(255,255,255,.5), 0 0 0 .5px rgba(20,19,15,.12), 0 12px 32px rgba(20,19,15,.14); }
+  .ddock-apps { display: flex; flex-direction: column; gap: 2px; padding: 6px; border-radius: 28px; max-height: 100%; overflow-y: auto; scrollbar-width: none; }
   .ddock-apps::-webkit-scrollbar { display: none; }
-  .ddock-apps a { flex: none; display: grid; justify-items: center; gap: 3px; width: 74px; padding: 7px 0 6px; border-radius: 20px; color: #3a362e; text-decoration: none; cursor: pointer; transition: background .15s, transform .15s; }
+  .ddock-apps a { flex: none; display: grid; justify-items: center; gap: 3px; width: 80px; padding: 8px 0 7px; border-radius: 20px; color: #3a362e; text-decoration: none; cursor: pointer; transition: background .15s; }
   .ddock-apps a .ico { width: 22px; height: 22px; }
   .ddock-apps a small { font-size: 11px; font-weight: 600; white-space: nowrap; }
   .ddock-apps a:hover { background: rgba(255,255,255,.55); }
-  .ddock-apps a.on { background: rgba(255,255,255,.85); box-shadow: inset 0 1px 0 #fff, 0 1px 5px rgba(20,19,15,.12); color: var(--ink); }
+  .ddock-apps a.on { background: rgba(255,255,255,.88); box-shadow: inset 0 1px 0 #fff, 0 1px 5px rgba(20,19,15,.12); color: var(--ink); }
   .ddock-apps a.on .ico { color: #8a6a35; }
-  .toast { bottom: 160px; }
+  .ddock-sub { display: flex; flex-direction: column; gap: 2px; padding: 6px; border-radius: 22px; width: 180px; max-height: 100%; overflow-y: auto; scrollbar-width: none; box-sizing: border-box; }
+  .ddock-sub::-webkit-scrollbar { display: none; }
+  .ddock-sub a { padding: 9px 14px; border-radius: 14px; font-size: 14px; font-weight: 500; color: #2a2620; text-decoration: none; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background .15s; }
+  .ddock-sub a:hover { background: rgba(255,255,255,.6); }
+  .ddock-sub a.on { background: var(--ink); color: #f5f2ea; }
 }

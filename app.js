@@ -2652,11 +2652,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 63;
+const APP_VERSION = 64;
 const APP_BUILD = '2026-12-26';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [64, '2026-12-26', 'Computer: het glazen menu staat nu verticaal aan de linkerkant: een balk met alle apps en daarnaast de pagina\'s van de open app.'],
   [63, '2026-12-26', 'Computer: het menu staat nu onderin als zwevend glas (apps en de pagina\'s van de open app) in plaats van links. Bovenin alleen nog een smalle balk.'],
   [62, '2026-12-26', 'Onderbalk op de telefoon: lichter glas dat de pagina wazig laat doorschemeren, en hij springt niet meer opzij als je op een app tikt.'],
   [61, '2026-12-26', 'Telefoon: vegen tussen pagina\'s volgt nu je vinger en loopt vloeiend door, zonder zwarte balk aan de zijkant. De onderbalk is zwevend glas met alle apps; veeg erover om ze allemaal te zien.'],
