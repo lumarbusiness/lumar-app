@@ -1507,6 +1507,11 @@ const pages = {
   },
 };
 
+// Actief tabje in het midden zetten. Bewust géén scrollIntoView: die schuift op iOS ook het hele scherm opzij (zwarte balk rechts)
+function centerIn(box, sel) {
+  const el = box?.querySelector(sel); if (!el) return;
+  box.scrollLeft = Math.max(0, el.offsetLeft - (box.clientWidth - el.offsetWidth) / 2);
+}
 function render() {
   if (!store?.user) return;
   const home = route.mod === 'home';
@@ -1519,7 +1524,7 @@ function render() {
   main.innerHTML = home ? launcher() : pages[route.page]();
   main.scrollTop = scroll;
   labelTables(main);
-  const on = $('#mtop .mtabs a.on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'center' });
+  centerIn($('#mtop .mtabs'), '.on'); centerIn($('#mbar .mbar-scroll'), '.on');
   loadPhotos(main);
   const os = $('#odSearch');
   if (os) os.onkeydown = async ev => { if (ev.key !== 'Enter') return; ui.odQuery = os.value.trim(); if (!ui.odQuery) { od.search = null; render(); return; } od.search = { children: [] }; render(); try { od.search = await store.invoke('lumar-integrations', { action: 'od-search', q: ui.odQuery }); } catch (e) { toast(e.message, 'bad'); od.search = null; } render(); };
@@ -1601,8 +1606,8 @@ function mobileTopHtml() {
 function mobileBarHtml() {
   const other = route.mod !== 'home' && !MBAR.includes(route.mod);
   const btn = (go, ico, label, on) => `<a data-go="${go}" class="${on ? 'on' : ''}"><span>${icon(ico)}</span><small>${label}</small></a>`;
-  return btn('home', 'apps', 'Start', route.mod === 'home') + MBAR.map(k => btn(k, k, MODULES[k].name, route.mod === k)).join('') +
-    `<a data-action="apps-sheet" class="${other ? 'on' : ''}"><span>${icon('more')}</span><small>${other ? MODULES[route.mod].name : 'Meer'}</small></a>`;
+  void other;
+  return `<div class="mbar-scroll">${btn('home', 'apps', 'Start', route.mod === 'home')}${Object.keys(MODULES).map(k => btn(k, k, MODULES[k].name, route.mod === k)).join('')}</div>`;
 }
 function appsSheet() {
   openDialog(`<div class="modal-body sheet-body"><header><div><p class="eyebrow">Apps</p><h2>Waar wil je heen?</h2></div><button class="x" data-close aria-label="Sluiten">×</button></header>
@@ -2638,11 +2643,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 60;
+const APP_VERSION = 61;
 const APP_BUILD = '2026-12-26';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [61, '2026-12-26', 'Telefoon: vegen tussen pagina\'s volgt nu je vinger en loopt vloeiend door, zonder zwarte balk aan de zijkant. De onderbalk is zwevend glas met alle apps; veeg erover om ze allemaal te zien.'],
   [60, '2026-12-26', 'Bij inkopen kun je "Bouwjaar weet ik nog niet" aanvinken. Bij Mail koppelen zie je per inkoop of uitgave of er al een mail aan hangt, los van of er al een bon is; met een waarschuwing als je een tweede mail koppelt.'],
   [59, '2026-12-26', 'Controle vergelijkt nu ook met het echte saldo bij Knab: wijkt dat af, dan zegt de app niet meer dat de boekhouding sluit. Bij inkopen kun je het serienummer op "later invullen" zetten; je krijgt dan een taak die vanzelf afgaat als je het invult.'],
   [58, '2026-12-26', 'Koppelingen laten nu zien als een koppeling niet meer werkt (rood "Werkt niet" met de reden en een knop Opnieuw koppelen). De app controleert OneDrive echt, niet alleen of hij ooit gekoppeld is, en meldt het ook bij Instellingen.'],
@@ -3538,23 +3544,47 @@ document.addEventListener('focusout', e => { if (e.target.matches?.('input, text
 document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(healViewport, 200); });
 document.addEventListener('close', () => setTimeout(healViewport, 160), true);
 
-// Vegen naar links/rechts wisselt tussen de subpagina's van een app (telefoon)
+// Vegen naar links/rechts wisselt tussen de subpagina's van een app (telefoon). De pagina volgt je vinger.
 (() => {
-  let sx = 0, sy = 0, ok = false;
+  let sx = 0, sy = 0, st = 0, ok = false, drag = false, dx = 0, lastX = 0, lastT = 0, vel = 0;
+  const main = () => $('#main');
+  const neighbours = () => { const list = pagesOf(route.mod).map(([k]) => k), i = list.indexOf(route.page); return { list, i }; };
+  const inScroller = el => { for (let n = el; n && n.id !== 'main'; n = n.parentElement) { const cs = getComputedStyle(n); if (/(auto|scroll)/.test(cs.overflowX) && n.scrollWidth > n.clientWidth + 2) return true; } return false; };
+  const setX = (x, anim, op = 1) => { const m = main(); m.style.transition = anim ? `transform ${anim}ms cubic-bezier(.22,.8,.25,1), opacity ${anim}ms ease` : 'none'; m.style.transform = x ? `translate3d(${x}px,0,0)` : ''; m.style.opacity = op === 1 ? '' : op; };
   document.addEventListener('touchstart', e => {
-    const t = e.touches[0]; sx = t.clientX; sy = t.clientY;
-    ok = innerWidth <= 860 && e.touches.length === 1 && !!e.target.closest('#main') && !e.target.closest('input, textarea, select, .tabs, .mtabs, .tt-grid, .ig-grid, [data-noswipe]') && sx > 24 && sx < innerWidth - 24;
+    const t = e.touches[0]; sx = lastX = t.clientX; sy = t.clientY; st = lastT = e.timeStamp; dx = 0; vel = 0; drag = false;
+    ok = innerWidth <= 860 && route.mod !== 'home' && e.touches.length === 1 && !!e.target.closest('#main') && !document.querySelector('dialog[open]')
+      && !e.target.closest('input, textarea, select, .tabs, .mtabs, .tt-grid, .ig-grid, [data-noswipe]') && sx > 16 && sx < innerWidth - 16 && !inScroller(e.target) && pagesOf(route.mod).length > 1;
   }, { passive: true });
-  document.addEventListener('touchend', e => {
-    if (!ok || route.mod === 'home' || document.querySelector('dialog[open]')) return;
-    const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
-    if (Math.abs(dx) < 80 || Math.abs(dy) > Math.abs(dx) * 0.5) return;
-    const list = pagesOf(route.mod).map(([k]) => k), i = list.indexOf(route.page), j = i + (dx < 0 ? 1 : -1);
-    if (j < 0 || j >= list.length) return;
-    $('#main').classList.add(dx < 0 ? 'swipe-l' : 'swipe-r');
-    go(`${route.mod}/${list[j]}`);
-    setTimeout(() => $('#main').classList.remove('swipe-l', 'swipe-r'), 260);
+  document.addEventListener('touchmove', e => {
+    if (!ok) return;
+    const t = e.touches[0], mx = t.clientX - sx, my = t.clientY - sy;
+    if (!drag) {
+      if (Math.abs(my) > 10 && Math.abs(my) > Math.abs(mx)) { ok = false; return; }
+      if (Math.abs(mx) < 12 || Math.abs(mx) < Math.abs(my) * 1.3) return;
+      drag = true; sx = t.clientX - Math.sign(mx) * 12;
+    }
+    const { list, i } = neighbours(); dx = t.clientX - sx;
+    const edge = (dx > 0 && i === 0) || (dx < 0 && i === list.length - 1);
+    vel = (t.clientX - lastX) / Math.max(1, e.timeStamp - lastT); lastX = t.clientX; lastT = e.timeStamp;
+    setX(edge ? dx * 0.25 : dx);
   }, { passive: true });
+  const end = () => {
+    if (!ok || !drag) { ok = false; return; }
+    ok = drag = false;
+    const { list, i } = neighbours(), dir = dx < 0 ? 1 : -1, j = i + dir;
+    const far = Math.abs(dx) > innerWidth * 0.28 || (Math.abs(vel) > 0.45 && Math.sign(vel) === Math.sign(dx));
+    if (j < 0 || j >= list.length || !far) { setX(0, 260); setTimeout(() => setX(0, 0), 270); return; }
+    const W = innerWidth;
+    setX(-dir * W, 170, 0.4);
+    setTimeout(() => {
+      go(`${route.mod}/${list[j]}`);
+      setX(dir * W * 0.35, 0, 0);                    // nieuwe pagina staat klaar aan de andere kant
+      requestAnimationFrame(() => requestAnimationFrame(() => { setX(0, 280, 1); setTimeout(() => setX(0, 0), 300); }));
+    }, 165);
+  };
+  document.addEventListener('touchend', end, { passive: true });
+  document.addEventListener('touchcancel', () => { if (drag) { setX(0, 220); } ok = drag = false; }, { passive: true });
 })();
 
 function showApp() {
