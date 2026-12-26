@@ -1136,6 +1136,22 @@ function balanceForm() {
 const CARRIERS = [['', 'Automatisch herkennen'], ['PostNL', 'PostNL'], ['DHL', 'DHL'], ['DPD', 'DPD'], ['UPS', 'UPS'], ['GLS', 'GLS'], ['Vinted Go', 'Vinted Go'], ['Homerr', 'Homerr'], ['Budbee', 'Budbee'], ['bpost', 'bpost'], ['FedEx', 'FedEx']];
 const MILESTONE = { pending: 'Wacht op eerste scan', info_received: 'Label aangemaakt', in_transit: 'Onderweg', out_for_delivery: 'Wordt vandaag bezorgd', available_for_pickup: 'Ligt klaar om op te halen', failed_attempt: 'Bezorgpoging mislukt', delivered: 'Bezorgd', exception: 'Probleem met de zending' };
 const MS_CLS = { delivered: 'ps-posted', out_for_delivery: 'ship-today', failed_attempt: 'warn', exception: 'warn', available_for_pickup: 'ship-today' };
+const SHIP_DIR = [['in', 'Inkoop · naar ons'], ['out', 'Verkoop · naar de koper'], ['return_to_seller', 'Retour naar de verkoper'], ['return_from_customer', 'Retour van een klant · naar ons'], ['to_customer', 'Terugsturen naar de klant'], ['service', 'Naar reparatie / service'], ['other', 'Overig']];
+const SHIP_DIR_SHORT = { in: 'naar ons', out: 'naar koper', return_to_seller: 'retour naar verkoper', return_from_customer: 'retour van klant', to_customer: 'terug naar klant', service: 'naar service', other: 'overig' };
+const SHIP_INBOUND = ['in', 'return_from_customer'];
+const defaultDir = w => ({ sold: 'out', customer_returning: 'return_from_customer', returned: 'return_to_seller', incoming: 'in' }[w.status] || 'out');
+// Ship24 gratis: 10 nieuwe zendingen per maand. De app houdt zelf bij welke nummers hij nieuw heeft aangemeld.
+const shipLog = () => Array.isArray(S().settings?.ship24_log) ? S().settings.ship24_log : [];
+function shipUsage() {
+  const ym = today().slice(0, 7), limit = n(S().settings?.ship24_limit) || 10;
+  const used = new Set(shipLog().filter(x => String(x.at).slice(0, 7) === ym).map(x => x.number)).size;
+  return { used, limit, left: Math.max(0, limit - used) };
+}
+async function logShipNumber(number) {
+  if (shipLog().some(x => x.number === number)) return;
+  const keep = shipLog().filter(x => String(x.at) > new Date(Date.now() - 400 * 864e5).toISOString());
+  try { await store.setSetting('ship24_log', [...keep, { number, at: new Date().toISOString() }]); } catch { /* telt alleen mee voor de teller */ }
+}
 const shipmentsOf = wid => items('shipment').filter(x => x.watch_id === wid).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
 const shipLine = sh => `${MILESTONE[sh.milestone] || 'Onderweg'}${sh.milestone !== 'delivered' && sh.eta ? ` · verwacht ${fdate(String(sh.eta).slice(0, 10))}` : ''}${sh.milestone === 'delivered' && sh.delivered ? ` · ${fdate(String(sh.delivered).slice(0, 10))}` : ''}`;
 const fdt2 = d => { if (!d) return ''; const x = new Date(d); return isNaN(x) ? String(d) : x.toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
@@ -1150,13 +1166,17 @@ function trackForm(watchId, shipId = null) {
     fields: [
       { name: 'carrier', label: 'Vervoerder', type: 'select', options: CARRIERS, value: cur?.carrier || '' },
       { name: 'number', label: 'Trackingnummer', required: true, value: cur?.number || '', placeholder: 'bv. 3SABC1234567' },
-      { name: 'dir', label: 'Zending', type: 'select', options: [['in', 'Naar ons (inkoop)'], ['out', 'Naar de koper (verkoop)']], value: cur?.dir || (w.status === 'sold' ? 'out' : 'in') },
+      { name: 'dir', label: 'Soort zending', type: 'select', options: SHIP_DIR, value: cur?.dir || defaultDir(w) },
+      { name: 'note', label: 'Notitie (optioneel)', value: cur?.note || '', placeholder: 'bv. retour na afgewezen klacht' },
     ],
     submit: 'Uitlezen',
     onSubmit: async d => {
+      const isNew = !shipLog().some(x => x.number === String(d.number).replace(/\s+/g, '').toUpperCase());
+      if (isNew && shipUsage().left <= 0 && !await confirmDialog('Gratis maximum bereikt?', `Volgens de teller van de app zijn deze maand al ${shipUsage().used} van de ${shipUsage().limit} gratis zendingen gebruikt. Ship24 kan deze dan weigeren. Toch proberen?`, 'Toch proberen')) return false;
       let r;
       try { r = await runTrack(d.number, d.carrier); } catch (e) { toast(e.message, 'bad'); return false; }
-      await saveItem('shipment', shipId, { watch_id: watchId, carrier: d.carrier, dir: d.dir, number: r.number, trackerId: r.trackerId, milestone: r.milestone, eta: r.eta, delivered: r.delivered, courier: r.courier, events: r.events, checked_at: new Date().toISOString() });
+      if (isNew) logShipNumber(r.number);
+      await saveItem('shipment', shipId, { watch_id: watchId, carrier: d.carrier, dir: d.dir, note: d.note || '', number: r.number, trackerId: r.trackerId, milestone: r.milestone, eta: r.eta, delivered: r.delivered, courier: r.courier, events: r.events, checked_at: new Date().toISOString() });
       toast(r.events?.length ? `Gevonden: ${MILESTONE[r.milestone] || 'onderweg'}` : 'Opgeslagen. De vervoerder heeft nog geen scans; de app kijkt later opnieuw.');
       setTimeout(() => watchDetail(watchId), 50);
     },
@@ -1184,9 +1204,9 @@ function shipmentBlock(w) {
   if (!list.length) return `<div class="linked"><button class="btn small" data-action="track-add" data-id="${w.id}">＋ Track &amp; trace</button></div>`;
   return list.map(sh => `<div class="ship-card">
       <div class="ship-head"><span class="chip ${MS_CLS[sh.milestone] || 'ship-go'}">${esc(MILESTONE[sh.milestone] || 'Onderweg')}</span>
-        <span class="muted small">${esc(sh.carrier || sh.courier || 'Vervoerder')} · ${esc(sh.number)} · ${sh.dir === 'out' ? 'naar koper' : 'naar ons'}</span></div>
+        <span class="muted small">${esc(sh.carrier || sh.courier || 'Vervoerder')} · ${esc(sh.number)} · ${esc(SHIP_DIR_SHORT[sh.dir] || 'naar ons')}${sh.note ? ` · ${esc(sh.note)}` : ''}</span></div>
       ${sh.milestone !== 'delivered' && sh.eta ? `<div class="ship-eta">Verwacht: <b>${esc(fdt2(sh.eta))}</b></div>` : ''}
-      ${sh.milestone === 'delivered' && w.status === 'incoming' && sh.dir !== 'out' ? `<div class="banner ok ship-arrive">Het pakket is bezorgd. <button class="btn small primary" data-action="arrive" data-id="${w.id}">✓ Zet als binnengekomen</button></div>` : ''}
+      ${sh.milestone === 'delivered' && ['incoming', 'customer_returning'].includes(w.status) && SHIP_INBOUND.includes(sh.dir || 'in') ? `<div class="banner ok ship-arrive">Het pakket is bezorgd. <button class="btn small primary" data-action="arrive" data-id="${w.id}">✓ Zet als binnengekomen</button></div>` : ''}
       ${(sh.events || []).length ? `<ol class="ship-events">${sh.events.slice(0, 5).map((e, i) => `<li class="${i === 0 ? 'now' : ''}"><b>${esc(e.status)}</b><small>${[e.location, fdt2(e.date)].filter(Boolean).map(esc).join(' · ')}</small></li>`).join('')}</ol>${sh.events.length > 5 ? `<small class="muted">En nog ${sh.events.length - 5} eerdere scans.</small>` : ''}` : '<p class="muted small">Nog geen scans van de vervoerder.</p>'}
       <div class="row-actions"><small class="muted">Bijgewerkt ${esc(fdt2(sh.checked_at))}</small><button class="btn small" data-action="track-refresh" data-id="${sh.id}">↻ Verversen</button><button class="btn small ghost" data-action="track-edit" data-id="${sh.id}" data-watch="${w.id}">Wijzigen</button><button class="btn small ghost danger-text" data-action="track-delete" data-id="${sh.id}">Verwijderen</button></div>
     </div>`).join('') + `<div class="linked"><button class="btn small ghost" data-action="track-add" data-id="${w.id}">＋ Nog een zending</button></div>`;
@@ -1370,6 +1390,32 @@ const pages = {
           ${(sh => sh && w.status !== 'sold' && (w.status === 'incoming' || sh.milestone !== 'delivered') ? `<div class="ship-mini ${sh.milestone === 'delivered' ? 'done' : ''}">📦 ${esc(sh.carrier || sh.courier || '')} · ${esc(shipLine(sh))}</div>` : '')(shipmentsOf(w.id)[0])}
           <small class="muted">${days == null ? 'onderweg' : `${days} ${days === 1 ? 'dag' : 'dagen'}`}${w.purchase_platform ? ' · ' + esc(w.purchase_platform) : ''}</small></div></article>`;
       }).join('')}</div>` : empty(st.watches.length ? 'Geen horloges gevonden met dit filter.' : 'Nog geen horloges in de voorraad.', '<button class="btn primary" data-action="purchase">＋ Eerste inkoop</button>')}`;
+  },
+
+  shipments() {
+    const st = S(), all = items('shipment').map(sh => ({ ...sh, w: watchById(sh.watch_id) })).filter(x => x.w);
+    const active = all.filter(x => x.milestone !== 'delivered').sort((a, b) => String(a.eta || '9').localeCompare(String(b.eta || '9')));
+    const done = all.filter(x => x.milestone === 'delivered').sort((a, b) => String(b.delivered || b.checked_at).localeCompare(String(a.delivered || a.checked_at)));
+    const u = shipUsage(), f = ui.shipFilter || 'active';
+    const list = f === 'active' ? active : f === 'done' ? done : [...active, ...done];
+    const row = x => `<tr data-action="watch" data-id="${x.w.id}">
+      <td><b>${esc(wname(x.w))}</b>${x.note ? `<small class="muted"> · ${esc(x.note)}</small>` : ''}</td>
+      <td>${esc(SHIP_DIR.find(([k]) => k === (x.dir || 'in'))?.[1] || '')}</td>
+      <td>${esc(x.carrier || x.courier || '—')}<small class="muted"> ${esc(x.number)}</small></td>
+      <td><span class="chip ${MS_CLS[x.milestone] || 'ship-go'}">${esc(MILESTONE[x.milestone] || 'Onderweg')}</span></td>
+      <td>${x.milestone === 'delivered' ? (x.delivered ? esc(fdt2(x.delivered)) : 'Bezorgd') : x.eta ? esc(fdt2(x.eta)) : '<span class="muted">—</span>'}</td>
+      <td class="muted">${esc(fdt2(x.checked_at))}</td>
+      <td class="r"><button class="btn small" data-action="track-refresh" data-id="${x.id}" aria-label="Verversen">↻</button></td></tr>`;
+    setTimeout(autoRefreshShipments, 400);
+    return head('Verzendingen', 'Alle pakketten met track & trace: inkopen, verkopen en retouren.', `<button class="btn" data-action="track-refresh-all">↻ Alles verversen</button><button class="btn primary" data-action="track-new">＋ Zending</button>`) + `
+      <section class="stats">
+        ${stat('Onderweg', String(active.length), active[0]?.eta ? `eerstvolgende ${fdate(String(active[0].eta).slice(0, 10))}` : '', '', () => sList(active.map(x => sWatch(x.w, esc(MILESTONE[x.milestone] || 'Onderweg'), `${esc(SHIP_DIR_SHORT[x.dir] || '')} · ${esc(x.carrier || x.courier || '')} ${esc(x.number)}`)), 'Geen pakketten onderweg.'))}
+        ${stat('Bezorgd', String(done.length), 'totaal', '', () => sList(done.map(x => sWatch(x.w, x.delivered ? esc(fdate(String(x.delivered).slice(0, 10))) : 'Bezorgd', esc(SHIP_DIR_SHORT[x.dir] || ''))), 'Nog niets bezorgd.'))}
+        ${stat('Ship24 deze maand', `${u.used} / ${u.limit}`, `${u.left} gratis zending${u.left === 1 ? '' : 'en'} over`, 'data-go="instellingen/set-integrations"', () => `<p class="muted">Ship24 rekent bij het gratis abonnement per nieuw trackingnummer. Een zending verversen telt niet mee. De app telt de nummers die hij deze kalendermaand nieuw heeft aangemeld; Ship24 zelf kan per 30 dagen vanaf je aanmelddatum tellen. Het exacte aantal zie je in je Ship24-dashboard.</p>`)}
+      </section>
+      <div class="toolbar"><div class="tabs">${[['active', 'Onderweg', active.length], ['done', 'Bezorgd', done.length], ['all', 'Alles', all.length]].map(([k, l, c]) => `<button class="${f === k ? 'on' : ''}" data-action="set-ui" data-key="shipFilter" data-value="${k}">${l} <small>${c}</small></button>`).join('')}</div></div>
+      ${list.length ? `<div class="card flush"><table class="table"><thead><tr><th>Horloge</th><th>Soort</th><th>Vervoerder</th><th>Status</th><th>Verwacht / bezorgd</th><th>Bijgewerkt</th><th></th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div>`
+        : empty(all.length ? 'Niets in deze lijst.' : 'Nog geen zendingen. Voeg er een toe bij een horloge, of hier met ＋ Zending.', '<button class="btn primary" data-action="track-new">＋ Zending</button>')}`;
   },
 
   purchases() {
@@ -1607,7 +1653,14 @@ const pages = {
       </section>`;
   },
   'set-integrations'() {
-    return head('Koppelingen', 'Verbindingen met OneDrive, Gmail, Knab, Instagram en TikTok.') + settingsIntegrations() + `
+    const u = shipUsage();
+    return head('Koppelingen', 'Verbindingen met OneDrive, Gmail, Knab, Instagram, TikTok en Ship24.') + settingsIntegrations() + `
+      <section class="card"><div class="card-head"><h2>Track &amp; trace (Ship24)</h2><a class="link" data-go="voorraad/shipments">Verzendingen ›</a></div>
+        <div class="ship-usage"><div><b>${u.used} van ${u.limit}</b> gratis zendingen gebruikt deze maand · <b>${u.left}</b> over</div>
+          <div class="ship-usage-bar"><span style="width:${Math.min(100, Math.round(u.used / u.limit * 100))}%;${u.left <= 2 ? 'background:var(--bad)' : ''}"></span></div></div>
+        <label class="field inline"><span>Gratis zendingen per maand (volgens je abonnement)</span><input type="number" min="1" step="1" data-setting="ship24_limit" value="${u.limit}"></label>
+        <p class="muted small-note">Alleen een nieuw trackingnummer telt mee; verversen niet. De app telt per kalendermaand. Ship24 kan per 30 dagen vanaf je aanmelddatum tellen, dus kijk bij twijfel in je Ship24-dashboard.</p>
+      </section>` + `
       <section class="card info-card"><h2>Hoe de koppelingen werken</h2><ul>
         <li><b>OneDrive</b>: bonnen en documenten worden automatisch in de map LUMAR bewaard. Je kunt ook bestanden uit OneDrive kiezen bij een inkoop.</li>
         <li><b>Gmail</b>: een klein script in Google haalt elke paar minuten nieuwe mails op en zet ze bij Documenten → Mail.</li>
@@ -1813,7 +1866,7 @@ const ICON = {
 const icon = (k, cls = '') => `<svg class="ico ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k] || ''}</svg>`;
 
 const MODULES = {
-  voorraad: { name: 'Voorraad', desc: 'Horloges, inkoop en verkoop', color: '#8a6a35', pages: [['stock', 'Voorraad'], ['purchases', 'Inkopen'], ['sales', 'Verkopen']], quick: [['purchase', '＋ Inkoop', 'primary'], ['sale', '＋ Verkoop']] },
+  voorraad: { name: 'Voorraad', desc: 'Horloges, inkoop en verkoop', color: '#8a6a35', pages: [['stock', 'Voorraad'], ['purchases', 'Inkopen'], ['sales', 'Verkopen'], ['shipments', 'Verzendingen']], quick: [['purchase', '＋ Inkoop', 'primary'], ['sale', '＋ Verkoop']] },
   financien: { name: 'Financiën', desc: 'Resultaat, uitgaven, bank en vennoten', color: '#2f6b4f', pages: [['dashboard', 'Overzicht'], ['expenses', 'Uitgaven'], ['bank', 'Bank'], ['reports', 'Rapportages'], ['balans', 'Balans'], ['partners', 'Vennoten'], ['vat', 'Btw-aangifte'], ['tax', 'Belastingen'], ['check', 'Controle']], quick: [['expense', '＋ Uitgave', 'primary'], ['bank-entry', '＋ Mutatie']] },
   marketing: { name: 'Marketing', desc: 'Contentkalender en posts', color: '#9a4a3a', pages: [['mk-overview', 'Overzicht'], ['calendar', 'Kalender'], ['posts', 'Alle posts'], ['instagram', 'Instagram'], ['tiktok', 'TikTok']], quick: [['post', '＋ Post', 'primary']] },
   ideeen: { name: 'Ideeën', desc: 'Ideeënbord en wishlist', color: '#a2802a', pages: [['ideas', 'Ideeënbord'], ['wishlist', 'Wishlist']], quick: [['idea', '＋ Idee', 'primary'], ['wish', '＋ Wens']] },
@@ -2873,11 +2926,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 66;
+const APP_VERSION = 67;
 const APP_BUILD = '2026-12-26';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [67, '2026-12-26', 'Nieuw: Balans (Financiën → Balans) met activa, passiva en kapitaal per vennoot; een geldstroom-balk op het Financieel overzicht; donkere modus (Licht/Donker/Auto, onder in het menu of bij Gegevens & app); en een commandobalk: druk Ctrl/⌘ K of tik op het vergrootglas om horloges, acties, pagina\'s en mails te zoeken. Track & trace: nieuwe pagina Voorraad → Verzendingen, meer soorten zendingen (retour naar verkoper, retour van klant, terugsturen naar klant, service) en een teller van de gratis Ship24-zendingen bij Koppelingen.'],
   [66, '2026-12-26', 'Track & trace: kies bij een horloge de vervoerder en plak het trackingnummer; de app leest status, verwachte bezorging en scans uit via Ship24 en ververst ze vanzelf. Op de voorraadkaart zie je waar het pakket is, en bij bezorgd kun je het direct als binnengekomen zetten.'],
   [65, '2026-12-26', 'Computer: het menu staat weer zoals eerst aan de linkerkant.'],
   [64, '2026-12-26', 'Computer: het glazen menu staat nu verticaal aan de linkerkant: een balk met alle apps en daarnaast de pagina\'s van de open app.'],
@@ -3696,8 +3750,15 @@ document.addEventListener('click', async e => {
       case 'theme': try { localStorage.setItem(THEME_KEY, a.dataset.value); } catch {} applyTheme(); render(); break;
       case 'print-balans': window.print(); break;
       case 'track-add': inDetail?.close(); trackForm(id); break;
+      case 'track-new': {
+        const ws = S().watches.filter(w => w.status !== 'written_off').sort((x, y) => (ACTIVE.includes(y.status) - ACTIVE.includes(x.status)) || String(y.purchase_date).localeCompare(String(x.purchase_date)));
+        if (!ws.length) { toast('Voeg eerst een horloge toe', 'bad'); break; }
+        openForm({ eyebrow: 'Track & trace', title: 'Bij welk horloge hoort de zending?', fields: [{ name: 'watch', label: 'Horloge', type: 'select', options: ws.map(w => [w.id, `${wname(w)} · ${STATUS[w.status] || w.status}`]) }], submit: 'Verder', onSubmit: async d => { setTimeout(() => trackForm(d.watch), 50); } });
+        break;
+      }
+      case 'track-refresh-all': { const act = items('shipment').filter(x => x.milestone !== 'delivered'); if (!act.length) { toast('Geen pakketten onderweg'); break; } a.disabled = true; for (const x of act) await refreshShipment(x.id, true); toast(`${act.length} zending${act.length === 1 ? '' : 'en'} ververst`); render(); break; }
       case 'track-edit': inDetail?.close(); trackForm(a.dataset.watch, id); break;
-      case 'track-refresh': { const wid = itemById(id)?.watch_id; a.disabled = true; await refreshShipment(id); inDetail?.close(); if (wid) watchDetail(wid); break; }
+      case 'track-refresh': { const wid = itemById(id)?.watch_id; a.disabled = true; await refreshShipment(id); if (inDetail) { inDetail.close(); if (wid) watchDetail(wid); } else render(); break; }
       case 'track-delete': { const wid = itemById(id)?.watch_id; if (await deleteItem(id, 'Deze zending')) { inDetail?.close(); if (wid) watchDetail(wid); } break; }
       case 'arrive': await markArrived(id); break;
       case 'edit-watch': inDetail?.close(); editWatchForm(id); break;
