@@ -233,7 +233,8 @@ function purchaseForm(opts = {}) {
       { name: 'reference', label: 'Referentienummer', value: pre.reference, show: d => d.mode === 'single' },
       { name: 'serial', label: 'Serienummer', show: d => d.mode === 'single' && !d.serial_later },
       { name: 'serial_later', label: 'Serienummer weet ik nog niet: later invullen', type: 'checkbox', show: d => d.mode === 'single' && !d.serial },
-      { name: 'year', label: 'Bouwjaar', placeholder: 'bv. 2019 of ca. 1975', show: d => d.mode === 'single' },
+      { name: 'year', label: 'Bouwjaar', placeholder: 'bv. 2019 of ca. 1975', show: d => d.mode === 'single' && !d.year_unknown },
+      { name: 'year_unknown', label: 'Bouwjaar weet ik nog niet', type: 'checkbox', show: d => d.mode === 'single' && !d.year },
       { name: 'condition', label: 'Staat', type: 'select', options: ['', 'Nieuw', 'Als nieuw', 'Zeer goed', 'Goed', 'Redelijk', 'Defect / voor onderdelen'], show: d => d.mode === 'single' },
       { name: 'box_papers', label: 'Box & papieren', type: 'select', options: [['', '—'], ...Object.entries(BOX_PAPERS)], show: d => d.mode === 'single' },
       { type: 'section', label: 'Inkoop' },
@@ -583,7 +584,7 @@ async function saveSingle(d) {
   const total = round2(n(d.purchase_price) + n(d.extra_costs));
   const [photo_path, receipt_path] = await Promise.all([uploadPhoto(d.photo), d.receipt ? uploadReceipt(d.receipt) : (d._receipt_path || null)]);
   const w = await store.insert('watches', {
-    brand: d.brand.trim(), model: d.model.trim(), reference: d.reference, serial: d.serial_later ? null : d.serial, year: d.year,
+    brand: d.brand.trim(), model: d.model.trim(), reference: d.reference, serial: d.serial_later ? null : d.serial, year: d.year_unknown ? null : d.year,
     condition: d.condition, box_papers: d.box_papers || null, notes: d.notes, photo_path, receipt_path,
     status: d.status, purchase_date: d.purchase_date, purchase_platform: d.platform, seller: d.seller,
     purchase_price: n(d.purchase_price), extra_costs: n(d.extra_costs), total_cost: total,
@@ -1124,7 +1125,7 @@ async function watchDetail(id) {
     <div class="detail-grid">
       <div class="photo big" data-photo="${esc(w.photo_path || '')}"><span>${esc(w.brand?.[0] || '◷')}</span></div>
       <div>
-        ${(() => { const r = row('Referentie', esc(w.reference)) + row('Serienummer', w.serial ? esc(w.serial) : serialTask(w.id) ? '<button class="chip warn" data-action="edit-watch" data-id="' + w.id + '">Nog invullen</button>' : '') + row('Bouwjaar', esc(w.year)) + row('Staat', esc(w.condition)) + row('Box & papieren', BOX_PAPERS[w.box_papers]); return r ? `<h3>Horloge</h3>${r}` : ''; })()}
+        ${(() => { const r = row('Referentie', esc(w.reference)) + row('Serienummer', w.serial ? esc(w.serial) : serialTask(w.id) ? '<button class="chip warn" data-action="edit-watch" data-id="' + w.id + '">Nog invullen</button>' : '') + row('Bouwjaar', w.year ? esc(w.year) : ACTIVE.includes(w.status) ? '<button class="chip" data-action="edit-watch" data-id="' + w.id + '">Nog onbekend</button>' : '') + row('Staat', esc(w.condition)) + row('Box & papieren', BOX_PAPERS[w.box_papers]); return r ? `<h3>Horloge</h3>${r}` : ''; })()}
         <h3>Inkoop</h3>
         ${row('Datum', fdate(w.purchase_date))}${row('Platform', esc(w.purchase_platform))}${row('Verkoper', esc(w.seller))}
         ${row('Inkoopprijs', euro(w.purchase_price))}${row(batch ? 'Aandeel bundelkosten' : 'Extra kosten bij inkoop', euro(n(w.extra_costs) - cap))}${cap ? row('Kosten achteraf', `<button class="link" data-go="financien/expenses">${euro(cap)}</button>`) : ''}${row('Kostprijs', `<span class="big-num">${euro(w.total_cost)}</span>`)}
@@ -2637,11 +2638,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 59;
+const APP_VERSION = 60;
 const APP_BUILD = '2026-12-26';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [60, '2026-12-26', 'Bij inkopen kun je "Bouwjaar weet ik nog niet" aanvinken. Bij Mail koppelen zie je per inkoop of uitgave of er al een mail aan hangt, los van of er al een bon is; met een waarschuwing als je een tweede mail koppelt.'],
   [59, '2026-12-26', 'Controle vergelijkt nu ook met het echte saldo bij Knab: wijkt dat af, dan zegt de app niet meer dat de boekhouding sluit. Bij inkopen kun je het serienummer op "later invullen" zetten; je krijgt dan een taak die vanzelf afgaat als je het invult.'],
   [58, '2026-12-26', 'Koppelingen laten nu zien als een koppeling niet meer werkt (rood "Werkt niet" met de reden en een knop Opnieuw koppelen). De app controleert OneDrive echt, niet alleen of hij ooit gekoppeld is, en meldt het ook bij Instellingen.'],
   [57, '2026-12-20', 'Nieuw cijfer: marge (verkoopprijs min inkoopprijs), bij elk verkocht horloge en op Verkopen. Alle cijferboxen bovenaan de pagina\'s zijn aan te tikken: je ziet hoe het getal is opgebouwd en welke horloges of boekingen erin zitten.'],
@@ -2921,14 +2923,19 @@ async function openMail(id) {
 function linkMailForm(id) {
   const m = itemById(id), files = mailFiles(m);
   const recs = receiptRecords(S());
-  const open = recs.filter(r => !r.path), rest = recs.filter(r => r.path);
+  // Welke inkopen/uitgaven hebben al een mail? (los van of er een bon/pdf is)
+  const mailOf = new Map(items('mail').filter(x => x.id !== id && x.linked).map(x => [x.linked, x]));
+  const key = r => `${r.table}:${r.id}`;
+  const open = recs.filter(r => !r.path), rest = recs.filter(r => r.path).sort((a, b) => (mailOf.has(key(a)) - mailOf.has(key(b))) || String(b.date).localeCompare(String(a.date)));
   const label = r => `${fdate(r.date)} · ${r.description} · ${euro(r.amount)}`;
+  const note = r => { const ml = mailOf.get(key(r)); return ml ? ` (mail al gekoppeld: ${String(ml.subject || 'zonder onderwerp').slice(0, 40)})` : r.path ? ' (bon aanwezig, nog geen mail)' : ''; };
   openForm({
     eyebrow: 'Mail koppelen', title: m.subject || '(geen onderwerp)',
     intro: `${esc(m.from || '')}${m.amounts?.length ? ` · bedragen in de mail: ${m.amounts.map(a => euro(a)).join(', ')}` : ''}`,
     fields: [
       { name: 'file', label: 'Welk bestand is de bon?', type: 'select', wide: true, options: files.map((f, i) => [i, f.mime === 'text/plain' ? `${f.name} (tekst van de mail)` : f.name]), value: String(Math.max(0, files.findIndex(f => f.mime !== 'text/plain'))) },
-      { name: 'target', label: 'Koppelen aan', type: 'select', wide: true, options: [['', '— kies een inkoop of uitgave —'], ...open.map(r => [`${r.table}:${r.id}`, '⚠︎ ' + label(r)]), ...rest.map(r => [`${r.table}:${r.id}`, label(r) + ' (heeft al een bon)'])] },
+      { name: 'target', label: 'Koppelen aan', type: 'select', wide: true, options: [['', '— kies een inkoop of uitgave —'], ...open.map(r => [key(r), '⚠︎ ' + label(r) + (mailOf.has(key(r)) ? note(r) : ' (geen bon)')]), ...rest.map(r => [key(r), (mailOf.has(key(r)) ? '✓ ' : '') + label(r) + note(r)])] },
+      { name: 'mailwarn', type: 'html', wide: true, show: d => mailOf.has(d.target), html: '<div class="banner warn">Aan deze inkoop of uitgave hangt al een andere mail. Koppel je deze ook, dan hangen er twee mails aan.</div>' },
       { name: 'keep', label: 'Deze inkoop of uitgave heeft al een bon', type: 'select', wide: true, show: d => rest.some(r => `${r.table}:${r.id}` === d.target),
         options: [['keep', 'Bestaande bon houden, mail er alleen aan koppelen'], ['replace', 'Bestaande bon vervangen door dit bestand uit de mail']] },
     ],
