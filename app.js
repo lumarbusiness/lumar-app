@@ -1519,7 +1519,6 @@ function render() {
   $('#mtop').innerHTML = mobileTopHtml();
   const barX = $('#mbar .mbar-scroll')?.scrollLeft || 0;
   $('#mbar').innerHTML = mobileBarHtml();
-  $('#ddock').innerHTML = deskDockHtml();
   const bar = $('#mbar .mbar-scroll'); if (bar) bar.scrollLeft = barX; // onderbalk blijft staan waar je hem liet
   const main = $('#main');
   const scroll = main.scrollTop;
@@ -1611,12 +1610,6 @@ function mobileBarHtml() {
   const btn = (go, ico, label, on) => `<a data-go="${go}" class="${on ? 'on' : ''}"><span>${icon(ico)}</span><small>${label}</small></a>`;
   void other;
   return `<div class="mbar-scroll">${btn('home', 'apps', 'Start', route.mod === 'home')}${Object.keys(MODULES).map(k => btn(k, k, MODULES[k].name, route.mod === k)).join('')}</div>`;
-}
-// Computer: menu onderin als zwevend glas (apps + de pagina's van de open app)
-function deskDockHtml() {
-  const pages = route.mod !== 'home' ? pagesOf(route.mod) : [];
-  return `${pages.length > 1 ? `<div class="ddock-sub dglass">${pages.map(([k, l]) => `<a data-go="${route.mod}/${k}" class="${k === route.page ? 'on' : ''}">${l}</a>`).join('')}</div>` : ''}
-    <div class="ddock-apps dglass"><a data-go="home" class="${route.mod === 'home' ? 'on' : ''}" title="Start">${icon('apps')}<small>Start</small></a>${Object.entries(MODULES).map(([k, m]) => `<a data-go="${k}" class="${route.mod === k ? 'on' : ''}" title="${m.name}">${icon(k)}<small>${m.name}</small></a>`).join('')}</div>`;
 }
 function appsSheet() {
   openDialog(`<div class="modal-body sheet-body"><header><div><p class="eyebrow">Apps</p><h2>Waar wil je heen?</h2></div><button class="x" data-close aria-label="Sluiten">×</button></header>
@@ -2652,11 +2645,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 64;
+const APP_VERSION = 65;
 const APP_BUILD = '2026-12-26';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [65, '2026-12-26', 'Computer: het menu staat weer zoals eerst aan de linkerkant.'],
   [64, '2026-12-26', 'Computer: het glazen menu staat nu verticaal aan de linkerkant: een balk met alle apps en daarnaast de pagina\'s van de open app.'],
   [63, '2026-12-26', 'Computer: het menu staat nu onderin als zwevend glas (apps en de pagina\'s van de open app) in plaats van links. Bovenin alleen nog een smalle balk.'],
   [62, '2026-12-26', 'Onderbalk op de telefoon: lichter glas dat de pagina wazig laat doorschemeren, en hij springt niet meer opzij als je op een app tikt.'],
