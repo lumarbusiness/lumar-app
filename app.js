@@ -1133,7 +1133,7 @@ function balanceForm() {
 
 // Detailpaneel horloge
 // ───────────── Track & trace (Ship24) ─────────────
-const CARRIERS = [['', 'Automatisch herkennen'], ['PostNL', 'PostNL'], ['DHL', 'DHL'], ['DPD', 'DPD'], ['UPS', 'UPS'], ['GLS', 'GLS'], ['Vinted Go', 'Vinted Go'], ['Homerr', 'Homerr'], ['Budbee', 'Budbee'], ['bpost', 'bpost'], ['FedEx', 'FedEx']];
+const CARRIERS = [['', 'Automatisch herkennen'], ['PostNL', 'PostNL'], ['DHL', 'DHL'], ['DPD', 'DPD'], ['UPS', 'UPS'], ['GLS', 'GLS'], ['Vinted Go', 'Vinted Go'], ['Mondial Relay', 'Mondial Relay'], ['Homerr', 'Homerr'], ['Budbee', 'Budbee'], ['bpost', 'bpost'], ['FedEx', 'FedEx']];
 const MILESTONE = { pending: 'Wacht op eerste scan', info_received: 'Label aangemaakt', in_transit: 'Onderweg', out_for_delivery: 'Wordt vandaag bezorgd', available_for_pickup: 'Ligt klaar om op te halen', failed_attempt: 'Bezorgpoging mislukt', delivered: 'Bezorgd', exception: 'Probleem met de zending' };
 const MS_CLS = { delivered: 'ps-posted', out_for_delivery: 'ship-today', failed_attempt: 'warn', exception: 'warn', available_for_pickup: 'ship-today' };
 const SHIP_DIR = [['in', 'Inkoop · naar ons'], ['out', 'Verkoop · naar de koper'], ['return_to_seller', 'Retour naar de verkoper'], ['return_from_customer', 'Retour van een klant · naar ons'], ['to_customer', 'Terugsturen naar de klant'], ['service', 'Naar reparatie / service'], ['other', 'Overig']];
@@ -1144,7 +1144,9 @@ const defaultDir = w => ({ sold: 'out', customer_returning: 'return_from_custome
 const shipLog = () => Array.isArray(S().settings?.ship24_log) ? S().settings.ship24_log : [];
 function shipUsage() {
   const ym = today().slice(0, 7), limit = n(S().settings?.ship24_limit) || 10;
-  const used = new Set(shipLog().filter(x => String(x.at).slice(0, 7) === ym).map(x => x.number)).size;
+  // Nummers uit het logboek én zendingen die deze maand zijn toegevoegd (ook van vóór de teller bestond)
+  const nums = new Set([...shipLog().filter(x => String(x.at).slice(0, 7) === ym).map(x => x.number), ...items('shipment').filter(x => String(x.created_at || '').slice(0, 7) === ym).map(x => x.number)].filter(Boolean));
+  const used = nums.size;
   return { used, limit, left: Math.max(0, limit - used) };
 }
 async function logShipNumber(number) {
@@ -1155,9 +1157,11 @@ async function logShipNumber(number) {
 const shipmentsOf = wid => items('shipment').filter(x => x.watch_id === wid).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
 const shipLine = sh => `${MILESTONE[sh.milestone] || 'Onderweg'}${sh.milestone !== 'delivered' && sh.eta ? ` · verwacht ${fdate(String(sh.eta).slice(0, 10))}` : ''}${sh.milestone === 'delivered' && sh.delivered ? ` · ${fdate(String(sh.delivered).slice(0, 10))}` : ''}`;
 const fdt2 = d => { if (!d) return ''; const x = new Date(d); return isNaN(x) ? String(d) : x.toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
-async function runTrack(number, carrier) {
-  return store.invoke('lumar-track', { action: 'track', number, carrier });
+async function runTrack(number, carrier, postcode = '') {
+  return store.invoke('lumar-track', { action: 'track', number, carrier, postcode });
 }
+// Eigen volgpagina van de vervoerder, voor als Ship24 (nog) niets heeft
+const CARRIER_PAGE = { 'Mondial Relay': 'https://www.mondialrelay.nl/zending-volgen/', 'Vinted Go': 'https://www.vinted.nl/', PostNL: 'https://jouw.postnl.nl/track-and-trace/', DHL: 'https://www.dhl.com/nl-nl/home/tracking.html', DPD: 'https://www.dpd.com/nl/nl/ontvangen/track-en-trace/', UPS: 'https://www.ups.com/track?loc=nl_NL', GLS: 'https://gls-group.com/NL/nl/pakket-volgen/' };
 function trackForm(watchId, shipId = null) {
   const w = watchById(watchId), cur = shipId ? itemById(shipId) : null;
   openForm({
@@ -1166,6 +1170,7 @@ function trackForm(watchId, shipId = null) {
     fields: [
       { name: 'carrier', label: 'Vervoerder', type: 'select', options: CARRIERS, value: cur?.carrier || '' },
       { name: 'number', label: 'Trackingnummer', required: true, value: cur?.number || '', placeholder: 'bv. 3SABC1234567' },
+      { name: 'postcode', label: 'Postcode ontvanger', value: cur?.postcode || '', placeholder: 'bv. 1906 EW', hint: 'Nodig bij Mondial Relay, soms bij PostNL', show: d => ['Mondial Relay', 'PostNL', ''].includes(d.carrier) },
       { name: 'dir', label: 'Soort zending', type: 'select', options: SHIP_DIR, value: cur?.dir || defaultDir(w) },
       { name: 'note', label: 'Notitie (optioneel)', value: cur?.note || '', placeholder: 'bv. retour na afgewezen klacht' },
     ],
@@ -1174,10 +1179,10 @@ function trackForm(watchId, shipId = null) {
       const isNew = !shipLog().some(x => x.number === String(d.number).replace(/\s+/g, '').toUpperCase());
       if (isNew && shipUsage().left <= 0 && !await confirmDialog('Gratis maximum bereikt?', `Volgens de teller van de app zijn deze maand al ${shipUsage().used} van de ${shipUsage().limit} gratis zendingen gebruikt. Ship24 kan deze dan weigeren. Toch proberen?`, 'Toch proberen')) return false;
       let r;
-      try { r = await runTrack(d.number, d.carrier); } catch (e) { toast(e.message, 'bad'); return false; }
+      try { r = await runTrack(d.number, d.carrier, d.postcode); } catch (e) { toast(e.message, 'bad'); return false; }
       if (isNew) logShipNumber(r.number);
-      await saveItem('shipment', shipId, { watch_id: watchId, carrier: d.carrier, dir: d.dir, note: d.note || '', number: r.number, trackerId: r.trackerId, milestone: r.milestone, eta: r.eta, delivered: r.delivered, courier: r.courier, events: r.events, checked_at: new Date().toISOString() });
-      toast(r.events?.length ? `Gevonden: ${MILESTONE[r.milestone] || 'onderweg'}` : 'Opgeslagen. De vervoerder heeft nog geen scans; de app kijkt later opnieuw.');
+      await saveItem('shipment', shipId, { watch_id: watchId, carrier: d.carrier, dir: d.dir, note: d.note || '', postcode: d.postcode || '', number: r.number, trackerId: r.trackerId, milestone: r.milestone, eta: r.eta, delivered: r.delivered, courier: r.courier, events: r.events, checked_at: new Date().toISOString() });
+      toast(r.events?.length ? `Gevonden: ${MILESTONE[r.milestone] || 'onderweg'}` : `Opgeslagen, maar Ship24 heeft nog geen scans${d.carrier ? ` van ${d.carrier}` : ''}. De app kijkt later opnieuw; bij de zending staat een link naar de site van de vervoerder.`);
       setTimeout(() => watchDetail(watchId), 50);
     },
   });
@@ -1185,7 +1190,7 @@ function trackForm(watchId, shipId = null) {
 async function refreshShipment(id, quiet = false) {
   const sh = itemById(id); if (!sh) return;
   try {
-    const r = await runTrack(sh.number, sh.carrier);
+    const r = await runTrack(sh.number, sh.carrier, sh.postcode || '');
     await saveItem('shipment', id, { trackerId: r.trackerId, milestone: r.milestone, eta: r.eta, delivered: r.delivered, courier: r.courier, events: r.events, checked_at: new Date().toISOString() });
     if (!quiet) toast(MILESTONE[r.milestone] || 'Bijgewerkt');
   } catch (e) { if (!quiet) toast(e.message, 'bad'); }
@@ -1207,7 +1212,7 @@ function shipmentBlock(w) {
         <span class="muted small">${esc(sh.carrier || sh.courier || 'Vervoerder')} · ${esc(sh.number)} · ${esc(SHIP_DIR_SHORT[sh.dir] || 'naar ons')}${sh.note ? ` · ${esc(sh.note)}` : ''}</span></div>
       ${sh.milestone !== 'delivered' && sh.eta ? `<div class="ship-eta">Verwacht: <b>${esc(fdt2(sh.eta))}</b></div>` : ''}
       ${sh.milestone === 'delivered' && ['incoming', 'customer_returning'].includes(w.status) && SHIP_INBOUND.includes(sh.dir || 'in') ? `<div class="banner ok ship-arrive">Het pakket is bezorgd. <button class="btn small primary" data-action="arrive" data-id="${w.id}">✓ Zet als binnengekomen</button></div>` : ''}
-      ${(sh.events || []).length ? `<ol class="ship-events">${sh.events.slice(0, 5).map((e, i) => `<li class="${i === 0 ? 'now' : ''}"><b>${esc(e.status)}</b><small>${[e.location, fdt2(e.date)].filter(Boolean).map(esc).join(' · ')}</small></li>`).join('')}</ol>${sh.events.length > 5 ? `<small class="muted">En nog ${sh.events.length - 5} eerdere scans.</small>` : ''}` : '<p class="muted small">Nog geen scans van de vervoerder.</p>'}
+      ${(sh.events || []).length ? `<ol class="ship-events">${sh.events.slice(0, 5).map((e, i) => `<li class="${i === 0 ? 'now' : ''}"><b>${esc(e.status)}</b><small>${[e.location, fdt2(e.date)].filter(Boolean).map(esc).join(' · ')}</small></li>`).join('')}</ol>${sh.events.length > 5 ? `<small class="muted">En nog ${sh.events.length - 5} eerdere scans.</small>` : ''}` : `<p class="muted small">Ship24 heeft nog geen scans voor deze zending.${CARRIER_PAGE[sh.carrier] ? ` <a class="link" href="${CARRIER_PAGE[sh.carrier]}" target="_blank" rel="noopener">Volg bij ${esc(sh.carrier)} ↗</a>` : ''}</p>`}
       <div class="row-actions"><small class="muted">Bijgewerkt ${esc(fdt2(sh.checked_at))}</small><button class="btn small" data-action="track-refresh" data-id="${sh.id}">↻ Verversen</button><button class="btn small ghost" data-action="track-edit" data-id="${sh.id}" data-watch="${w.id}">Wijzigen</button><button class="btn small ghost danger-text" data-action="track-delete" data-id="${sh.id}">Verwijderen</button></div>
     </div>`).join('') + `<div class="linked"><button class="btn small ghost" data-action="track-add" data-id="${w.id}">＋ Nog een zending</button></div>`;
 }
@@ -1791,6 +1796,14 @@ function applyTheme() {
 }
 applyTheme();
 try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (themePref() === 'auto') applyTheme(); }); } catch {}
+// Zijbalk: alleen Licht of Donker, als nette schakelaar over de volle breedte (Auto staat bij Gegevens & app)
+const themeToggle = () => {
+  const dark = document.documentElement.dataset.theme === 'dark';
+  const sun = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+  const moon = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>';
+  const b = (k, l, ic, on) => `<button type="button" class="${on ? 'on' : ''}" data-action="theme" data-value="${k}" aria-pressed="${on}" style="flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 10px">${ic}${l}</button>`;
+  return `<div class="theme-switch" role="group" aria-label="Weergave" style="display:flex;width:100%;padding:3px">${b('light', 'Licht', sun, !dark)}${b('dark', 'Donker', moon, dark)}</div>`;
+};
 const themeSwitch = () => `<div class="theme-switch" role="group" aria-label="Weergave">${[['light', 'Licht'], ['dark', 'Donker'], ['auto', 'Auto']].map(([k, l]) => `<button type="button" class="${themePref() === k ? 'on' : ''}" data-action="theme" data-value="${k}" aria-pressed="${themePref() === k}">${l}</button>`).join('')}</div>`;
 function render() {
   if (!store?.user) return;
@@ -1929,7 +1942,7 @@ function sidebarHtml() {
         ${open ? `<div class="sub">${pagesOf(k).map(([pk, l]) => `<a data-go="${k}/${pk}" class="${pk === route.page ? 'on' : ''}">${l}</a>`).join('')}</div>` : ''}`;
       }).join('')}
     </nav>
-    <div class="sidebar-foot">${themeSwitch()}${meHtml()}</div>`;
+    <div class="sidebar-foot">${themeToggle()}${meHtml()}</div>`;
 }
 
 // Gegevens van Taken, Ideeën, Marketing en Branding
@@ -2926,11 +2939,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 67;
+const APP_VERSION = 68;
 const APP_BUILD = '2026-12-26';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [68, '2026-12-26', 'Weergaveknop in het menu: alleen Licht en Donker, netjes over de volle breedte (Auto staat bij Gegevens & app). Track & trace: Mondial Relay toegevoegd met postcodeveld, een link naar de site van de vervoerder als Ship24 nog niets heeft, en de Ship24-teller telt nu ook zendingen die vóór de teller zijn toegevoegd.'],
   [67, '2026-12-26', 'Nieuw: Balans (Financiën → Balans) met activa, passiva en kapitaal per vennoot; een geldstroom-balk op het Financieel overzicht; donkere modus (Licht/Donker/Auto, onder in het menu of bij Gegevens & app); en een commandobalk: druk Ctrl/⌘ K of tik op het vergrootglas om horloges, acties, pagina\'s en mails te zoeken. Track & trace: nieuwe pagina Voorraad → Verzendingen, meer soorten zendingen (retour naar verkoper, retour van klant, terugsturen naar klant, service) en een teller van de gratis Ship24-zendingen bij Koppelingen.'],
   [66, '2026-12-26', 'Track & trace: kies bij een horloge de vervoerder en plak het trackingnummer; de app leest status, verwachte bezorging en scans uit via Ship24 en ververst ze vanzelf. Op de voorraadkaart zie je waar het pakket is, en bij bezorgd kun je het direct als binnengekomen zetten.'],
   [65, '2026-12-26', 'Computer: het menu staat weer zoals eerst aan de linkerkant.'],
