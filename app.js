@@ -1517,14 +1517,16 @@ function render() {
   const home = route.mod === 'home';
   $('#sidebar').innerHTML = sidebarHtml();
   $('#mtop').innerHTML = mobileTopHtml();
+  const barX = $('#mbar .mbar-scroll')?.scrollLeft || 0;
   $('#mbar').innerHTML = mobileBarHtml();
+  const bar = $('#mbar .mbar-scroll'); if (bar) bar.scrollLeft = barX; // onderbalk blijft staan waar je hem liet
   const main = $('#main');
   const scroll = main.scrollTop;
   statReg.clear(); statSeq = 0;
   main.innerHTML = home ? launcher() : pages[route.page]();
   main.scrollTop = scroll;
   labelTables(main);
-  centerIn($('#mtop .mtabs'), '.on'); centerIn($('#mbar .mbar-scroll'), '.on');
+  centerIn($('#mtop .mtabs'), '.on');
   loadPhotos(main);
   const os = $('#odSearch');
   if (os) os.onkeydown = async ev => { if (ev.key !== 'Enter') return; ui.odQuery = os.value.trim(); if (!ui.odQuery) { od.search = null; render(); return; } od.search = { children: [] }; render(); try { od.search = await store.invoke('lumar-integrations', { action: 'od-search', q: ui.odQuery }); } catch (e) { toast(e.message, 'bad'); od.search = null; } render(); };
@@ -2643,11 +2645,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 61;
+const APP_VERSION = 62;
 const APP_BUILD = '2026-12-26';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [62, '2026-12-26', 'Onderbalk op de telefoon: lichter glas dat de pagina wazig laat doorschemeren, en hij springt niet meer opzij als je op een app tikt.'],
   [61, '2026-12-26', 'Telefoon: vegen tussen pagina\'s volgt nu je vinger en loopt vloeiend door, zonder zwarte balk aan de zijkant. De onderbalk is zwevend glas met alle apps; veeg erover om ze allemaal te zien.'],
   [60, '2026-12-26', 'Bij inkopen kun je "Bouwjaar weet ik nog niet" aanvinken. Bij Mail koppelen zie je per inkoop of uitgave of er al een mail aan hangt, los van of er al een bon is; met een waarschuwing als je een tweede mail koppelt.'],
   [59, '2026-12-26', 'Controle vergelijkt nu ook met het echte saldo bij Knab: wijkt dat af, dan zegt de app niet meer dat de boekhouding sluit. Bij inkopen kun je het serienummer op "later invullen" zetten; je krijgt dan een taak die vanzelf afgaat als je het invult.'],

@@ -918,19 +918,19 @@ tr:hover .od-eye, tr.od-hid .od-eye { opacity: 1; }
 
   /* Onderbalk: zwevend glas, alle apps, horizontaal scrollen */
   .mbar { position: fixed; left: 12px; right: 12px; bottom: max(10px, calc(env(safe-area-inset-bottom) - 8px)); z-index: 20; display: block; padding: 0; border: 0; border-radius: 30px; overflow: hidden;
-    background: linear-gradient(180deg, rgba(48,45,38,.70), rgba(16,15,12,.82));
-    -webkit-backdrop-filter: blur(24px) saturate(185%); backdrop-filter: blur(24px) saturate(185%);
-    box-shadow: inset 0 1px 0 rgba(255,255,255,.20), inset 0 -1px 0 rgba(255,255,255,.04), 0 0 0 .5px rgba(255,255,255,.14), 0 12px 32px rgba(0,0,0,.30); }
-  .mbar-scroll { display: flex; gap: 2px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; padding: 6px; scroll-snap-type: x proximity; scroll-padding: 0 6px;
+    background: linear-gradient(180deg, rgba(255,255,255,.46), rgba(255,255,255,.22));
+    -webkit-backdrop-filter: blur(18px) saturate(190%) brightness(1.04); backdrop-filter: blur(18px) saturate(190%) brightness(1.04);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.85), inset 0 -1px 0 rgba(255,255,255,.25), inset 0 0 0 .5px rgba(255,255,255,.45), 0 0 0 .5px rgba(20,19,15,.10), 0 10px 30px rgba(20,19,15,.16); }
+  .mbar-scroll { display: flex; gap: 2px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; padding: 6px;
     -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%); }
   .mbar-scroll::-webkit-scrollbar { display: none; }
-  .mbar a { flex: 0 0 auto; min-width: 68px; gap: 2px; padding: 5px 8px 4px; border-radius: 24px; scroll-snap-align: center; color: rgba(241,230,207,.70); transition: background .2s, color .2s; }
+  .mbar a { flex: 0 0 auto; min-width: 68px; gap: 2px; padding: 5px 8px 4px; border-radius: 24px; color: rgba(28,26,21,.78); transition: background .2s, color .2s; }
   .mbar a span { width: 40px; height: 28px; background: none !important; }
   .mbar a .ico { width: 22px; height: 22px; }
-  .mbar a small { font-size: 10.5px; }
-  .mbar a.on { background: rgba(255,255,255,.15); box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 0 0 .5px rgba(255,255,255,.10); color: #fff; }
-  .mbar a.on span { color: var(--gold-2); }
-  .mbar a:active { background: rgba(255,255,255,.10); }
+  .mbar a small { font-size: 10.5px; font-weight: 600; }
+  .mbar a.on { background: rgba(255,255,255,.62); box-shadow: inset 0 1px 0 #fff, 0 1px 4px rgba(20,19,15,.10); color: #14130f; }
+  .mbar a.on span { color: #8a6a35; }
+  .mbar a:active { background: rgba(255,255,255,.45); }
 
   .toast { bottom: calc(96px + env(safe-area-inset-bottom)); }
   .upd-bar { bottom: calc(96px + env(safe-area-inset-bottom)); }
