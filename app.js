@@ -1105,6 +1105,66 @@ function balanceForm() {
 }
 
 // Detailpaneel horloge
+// ───────────── Track & trace (Ship24) ─────────────
+const CARRIERS = [['', 'Automatisch herkennen'], ['PostNL', 'PostNL'], ['DHL', 'DHL'], ['DPD', 'DPD'], ['UPS', 'UPS'], ['GLS', 'GLS'], ['Vinted Go', 'Vinted Go'], ['Homerr', 'Homerr'], ['Budbee', 'Budbee'], ['bpost', 'bpost'], ['FedEx', 'FedEx']];
+const MILESTONE = { pending: 'Wacht op eerste scan', info_received: 'Label aangemaakt', in_transit: 'Onderweg', out_for_delivery: 'Wordt vandaag bezorgd', available_for_pickup: 'Ligt klaar om op te halen', failed_attempt: 'Bezorgpoging mislukt', delivered: 'Bezorgd', exception: 'Probleem met de zending' };
+const MS_CLS = { delivered: 'ps-posted', out_for_delivery: 'ship-today', failed_attempt: 'warn', exception: 'warn', available_for_pickup: 'ship-today' };
+const shipmentsOf = wid => items('shipment').filter(x => x.watch_id === wid).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+const shipLine = sh => `${MILESTONE[sh.milestone] || 'Onderweg'}${sh.milestone !== 'delivered' && sh.eta ? ` · verwacht ${fdate(String(sh.eta).slice(0, 10))}` : ''}${sh.milestone === 'delivered' && sh.delivered ? ` · ${fdate(String(sh.delivered).slice(0, 10))}` : ''}`;
+const fdt2 = d => { if (!d) return ''; const x = new Date(d); return isNaN(x) ? String(d) : x.toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
+async function runTrack(number, carrier) {
+  return store.invoke('lumar-track', { action: 'track', number, carrier });
+}
+function trackForm(watchId, shipId = null) {
+  const w = watchById(watchId), cur = shipId ? itemById(shipId) : null;
+  openForm({
+    eyebrow: 'Track & trace', title: wname(w),
+    intro: 'Kies de vervoerder en plak het trackingnummer. De app leest de status meteen uit en ververst hem daarna vanzelf.',
+    fields: [
+      { name: 'carrier', label: 'Vervoerder', type: 'select', options: CARRIERS, value: cur?.carrier || '' },
+      { name: 'number', label: 'Trackingnummer', required: true, value: cur?.number || '', placeholder: 'bv. 3SABC1234567' },
+      { name: 'dir', label: 'Zending', type: 'select', options: [['in', 'Naar ons (inkoop)'], ['out', 'Naar de koper (verkoop)']], value: cur?.dir || (w.status === 'sold' ? 'out' : 'in') },
+    ],
+    submit: 'Uitlezen',
+    onSubmit: async d => {
+      let r;
+      try { r = await runTrack(d.number, d.carrier); } catch (e) { toast(e.message, 'bad'); return false; }
+      await saveItem('shipment', shipId, { watch_id: watchId, carrier: d.carrier, dir: d.dir, number: r.number, trackerId: r.trackerId, milestone: r.milestone, eta: r.eta, delivered: r.delivered, courier: r.courier, events: r.events, checked_at: new Date().toISOString() });
+      toast(r.events?.length ? `Gevonden: ${MILESTONE[r.milestone] || 'onderweg'}` : 'Opgeslagen. De vervoerder heeft nog geen scans; de app kijkt later opnieuw.');
+      setTimeout(() => watchDetail(watchId), 50);
+    },
+  });
+}
+async function refreshShipment(id, quiet = false) {
+  const sh = itemById(id); if (!sh) return;
+  try {
+    const r = await runTrack(sh.number, sh.carrier);
+    await saveItem('shipment', id, { trackerId: r.trackerId, milestone: r.milestone, eta: r.eta, delivered: r.delivered, courier: r.courier, events: r.events, checked_at: new Date().toISOString() });
+    if (!quiet) toast(MILESTONE[r.milestone] || 'Bijgewerkt');
+  } catch (e) { if (!quiet) toast(e.message, 'bad'); }
+}
+// Zendingen die nog onderweg zijn af en toe vanzelf verversen (hooguit 5 tegelijk, niet vaker dan elke 3 uur)
+let shipAutoAt = 0;
+function autoRefreshShipments() {
+  if (store.mode !== 'cloud' || Date.now() - shipAutoAt < 10 * 60e3) return;
+  shipAutoAt = Date.now();
+  const stale = items('shipment').filter(x => x.milestone !== 'delivered' && Date.now() - new Date(x.checked_at || 0).getTime() > 3 * 3600e3).slice(0, 5);
+  if (!stale.length) return;
+  Promise.all(stale.map(x => refreshShipment(x.id, true))).then(() => render());
+}
+function shipmentBlock(w) {
+  const list = shipmentsOf(w.id);
+  if (!list.length) return `<div class="linked"><button class="btn small" data-action="track-add" data-id="${w.id}">＋ Track &amp; trace</button></div>`;
+  return list.map(sh => `<div class="ship-card">
+      <div class="ship-head"><span class="chip ${MS_CLS[sh.milestone] || 'ship-go'}">${esc(MILESTONE[sh.milestone] || 'Onderweg')}</span>
+        <span class="muted small">${esc(sh.carrier || sh.courier || 'Vervoerder')} · ${esc(sh.number)} · ${sh.dir === 'out' ? 'naar koper' : 'naar ons'}</span></div>
+      ${sh.milestone !== 'delivered' && sh.eta ? `<div class="ship-eta">Verwacht: <b>${esc(fdt2(sh.eta))}</b></div>` : ''}
+      ${sh.milestone === 'delivered' && w.status === 'incoming' && sh.dir !== 'out' ? `<div class="banner ok ship-arrive">Het pakket is bezorgd. <button class="btn small primary" data-action="arrive" data-id="${w.id}">✓ Zet als binnengekomen</button></div>` : ''}
+      ${(sh.events || []).length ? `<ol class="ship-events">${sh.events.slice(0, 5).map((e, i) => `<li class="${i === 0 ? 'now' : ''}"><b>${esc(e.status)}</b><small>${[e.location, fdt2(e.date)].filter(Boolean).map(esc).join(' · ')}</small></li>`).join('')}</ol>${sh.events.length > 5 ? `<small class="muted">En nog ${sh.events.length - 5} eerdere scans.</small>` : ''}` : '<p class="muted small">Nog geen scans van de vervoerder.</p>'}
+      <div class="row-actions"><small class="muted">Bijgewerkt ${esc(fdt2(sh.checked_at))}</small><button class="btn small" data-action="track-refresh" data-id="${sh.id}">↻ Verversen</button><button class="btn small ghost" data-action="track-edit" data-id="${sh.id}" data-watch="${w.id}">Wijzigen</button><button class="btn small ghost danger-text" data-action="track-delete" data-id="${sh.id}">Verwijderen</button></div>
+    </div>`).join('') + `<div class="linked"><button class="btn small ghost" data-action="track-add" data-id="${w.id}">＋ Nog een zending</button></div>`;
+}
+
 async function watchDetail(id) {
   const w = watchById(id); if (!w) return;
   const s = S().settings;
@@ -1137,6 +1197,7 @@ async function watchDetail(id) {
         ${w.write_off ? `<h3>Afschrijving</h3>${row('Datum', fdate(w.write_off.date))}${row('Bedrag', euro(w.total_cost))}${row('Reden', esc(w.write_off.reason))}` : ''}
         <p class="row-actions">${(w.receipt_path || batch?.receipt_path) ? `<button class="link" data-action="file" data-path="${esc(w.receipt_path || batch.receipt_path)}">📎 Bon inkoop bekijken</button>` : `<button class="link" data-action="receipt-add" data-table="${batch ? 'purchase_batches' : 'watches'}" data-id="${batch ? batch.id : id}">＋ Bon inkoop toevoegen</button>`}</p>
         ${w.notes ? `<h3>Notities</h3><p class="notes">${esc(w.notes)}</p>` : ''}
+        ${w.status !== 'written_off' ? `<h3>Verzending</h3>${shipmentBlock(w)}` : ''}
         <h3>Documenten</h3>
         <div class="linked">${items('doc').filter(d => d.watch_id === id).map(d => `<button class="chip" data-action="file" data-path="${esc(d.path)}">📄 ${esc(d.name)}</button>`).join('')}<button class="btn small" data-action="doc" data-watch="${id}">＋ Document</button></div>
         <h3>Marketing & taken</h3>
@@ -1268,6 +1329,7 @@ const pages = {
       .filter(w => !q || `${w.brand} ${w.model} ${w.reference} ${w.serial} ${w.notes}`.toLowerCase().includes(q))
       .sort((a, b) => String(b.purchase_date).localeCompare(String(a.purchase_date)));
     const c = calc(st);
+    setTimeout(autoRefreshShipments, 400);
     return head('Voorraad', `${c.stockCount} ${c.stockCount === 1 ? 'horloge' : 'horloges'} actief · kostprijs ${euro(c.stock)} · geschat ${euro(c.stockEstimated)}`, '<button class="btn" data-action="scan-receipt">✨ Bon scannen</button><button class="btn primary" data-action="purchase">＋ Inkoop</button>') + `
       <div class="toolbar"><input class="search" id="stockSearch" placeholder="Zoek op merk, model, referentie…" value="${esc(ui.stockSearch)}">
         <div class="tabs">${filters.map(([k, l]) => `<button class="${ui.stockFilter === k ? 'on' : ''}" data-filter="${k}">${l} <small>${count(k)}</small></button>`).join('')}</div></div>
@@ -1277,6 +1339,7 @@ const pages = {
           <div class="photo" data-photo="${esc(w.photo_path || '')}"><span>${esc(w.brand[0])}</span>${statusChip(w.status)}</div>
           <div class="watch-body"><small class="muted">${esc(w.reference || '—')}</small><h3>${esc(w.brand)} <span>${esc(w.model)}</span></h3>
           <div class="watch-nums">${w.status === 'sold' ? `<div><small>Verkocht</small><b>${euro(w.sale_price)}</b></div><div><small>Winst</small>${signed(watchProfit(w, st.settings))}</div>` : `<div><small>Kostprijs</small><b>${euro(w.total_cost)}</b></div><div><small>Geschat</small><b>${w.estimated_value ? euro(w.estimated_value) : '—'}</b></div>`}</div>
+          ${(sh => sh && w.status !== 'sold' && (w.status === 'incoming' || sh.milestone !== 'delivered') ? `<div class="ship-mini ${sh.milestone === 'delivered' ? 'done' : ''}">📦 ${esc(sh.carrier || sh.courier || '')} · ${esc(shipLine(sh))}</div>` : '')(shipmentsOf(w.id)[0])}
           <small class="muted">${days == null ? 'onderweg' : `${days} ${days === 1 ? 'dag' : 'dagen'}`}${w.purchase_platform ? ' · ' + esc(w.purchase_platform) : ''}</small></div></article>`;
       }).join('')}</div>` : empty(st.watches.length ? 'Geen horloges gevonden met dit filter.' : 'Nog geen horloges in de voorraad.', '<button class="btn primary" data-action="purchase">＋ Eerste inkoop</button>')}`;
   },
@@ -2645,11 +2708,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 65;
+const APP_VERSION = 66;
 const APP_BUILD = '2026-12-26';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [66, '2026-12-26', 'Track & trace: kies bij een horloge de vervoerder en plak het trackingnummer; de app leest status, verwachte bezorging en scans uit via Ship24 en ververst ze vanzelf. Op de voorraadkaart zie je waar het pakket is, en bij bezorgd kun je het direct als binnengekomen zetten.'],
   [65, '2026-12-26', 'Computer: het menu staat weer zoals eerst aan de linkerkant.'],
   [64, '2026-12-26', 'Computer: het glazen menu staat nu verticaal aan de linkerkant: een balk met alle apps en daarnaast de pagina\'s van de open app.'],
   [63, '2026-12-26', 'Computer: het menu staat nu onderin als zwevend glas (apps en de pagina\'s van de open app) in plaats van links. Bovenin alleen nog een smalle balk.'],
@@ -3463,6 +3527,10 @@ document.addEventListener('click', async e => {
       case 'sale': inDetail?.close(); saleForm(id); break;
       case 'expense': expenseForm(); break;
       case 'watch': watchDetail(id); break;
+      case 'track-add': inDetail?.close(); trackForm(id); break;
+      case 'track-edit': inDetail?.close(); trackForm(a.dataset.watch, id); break;
+      case 'track-refresh': { const wid = itemById(id)?.watch_id; a.disabled = true; await refreshShipment(id); inDetail?.close(); if (wid) watchDetail(wid); break; }
+      case 'track-delete': { const wid = itemById(id)?.watch_id; if (await deleteItem(id, 'Deze zending')) { inDetail?.close(); if (wid) watchDetail(wid); } break; }
       case 'arrive': await markArrived(id); break;
       case 'edit-watch': inDetail?.close(); editWatchForm(id); break;
       case 'customer-return': customerReturnForm(id); break;

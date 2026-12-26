@@ -938,3 +938,22 @@ tr:hover .od-eye, tr.od-hid .od-eye { opacity: 1; }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   @media (max-width: 860px) { .mbar { background: rgba(24,22,18,.94); } }
 }
+
+/* Track & trace */
+.ship-card { border: 1px solid var(--line, #e6e0d2); border-radius: 12px; padding: 12px 14px; margin: 6px 0 10px; background: #fffdf8; }
+.ship-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.chip.ship-go { background: #e8eef9; color: #2e4a86; }
+.chip.ship-today { background: #fbf0d9; color: #7a5410; }
+.ship-eta { margin-top: 8px; font-size: 14px; }
+.ship-arrive { margin: 10px 0 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ship-events { list-style: none; margin: 10px 0 6px; padding: 0 0 0 4px; }
+.ship-events li { position: relative; padding: 0 0 10px 20px; border-left: 2px solid #ece6d8; margin-left: 5px; }
+.ship-events li:last-child { border-left-color: transparent; }
+.ship-events li::before { content: ''; position: absolute; left: -7px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: #d9cfb8; }
+.ship-events li.now::before { background: var(--gold, #c9a96a); box-shadow: 0 0 0 4px rgba(201,169,106,.25); }
+.ship-events b { display: block; font-size: 13.5px; font-weight: 600; }
+.ship-events small { color: var(--muted, #7d766a); font-size: 12px; }
+.ship-card .row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.ship-card .row-actions small { margin-right: auto; }
+.ship-mini { margin: 6px 0 2px; font-size: 12px; font-weight: 600; color: #2e4a86; background: #e8eef9; border-radius: 99px; padding: 4px 10px; display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ship-mini.done { color: #2f6b45; background: #e6f0e8; }
