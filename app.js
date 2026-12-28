@@ -2939,11 +2939,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 68;
-const APP_BUILD = '2026-12-26';
+const APP_VERSION = 69;
+const APP_BUILD = '2026-12-28';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [69, '2026-12-28', 'iPhone: geen zwarte strook meer onderin na het typen. De app onthoudt de echte schermhoogte, ook als iOS na het toetsenbord een te kleine hoogte doorgeeft.'],
   [68, '2026-12-26', 'Weergaveknop in het menu: alleen Licht en Donker, netjes over de volle breedte (Auto staat bij Gegevens & app). Track & trace: Mondial Relay toegevoegd met postcodeveld, een link naar de site van de vervoerder als Ship24 nog niets heeft, en de Ship24-teller telt nu ook zendingen die vóór de teller zijn toegevoegd.'],
   [67, '2026-12-26', 'Nieuw: Balans (Financiën → Balans) met activa, passiva en kapitaal per vennoot; een geldstroom-balk op het Financieel overzicht; donkere modus (Licht/Donker/Auto, onder in het menu of bij Gegevens & app); en een commandobalk: druk Ctrl/⌘ K of tik op het vergrootglas om horloges, acties, pagina\'s en mails te zoeken. Track & trace: nieuwe pagina Voorraad → Verzendingen, meer soorten zendingen (retour naar verkoper, retour van klant, terugsturen naar klant, service) en een teller van de gratis Ship24-zendingen bij Koppelingen.'],
   [66, '2026-12-26', 'Track & trace: kies bij een horloge de vervoerder en plak het trackingnummer; de app leest status, verwachte bezorging en scans uit via Ship24 en ververst ze vanzelf. Op de voorraadkaart zie je waar het pakket is, en bij bezorgd kun je het direct als binnengekomen zetten.'],
@@ -3841,12 +3842,20 @@ function showAuth(msg = '') {
 // iOS laat een app op het beginscherm soms kleiner worden nadat het toetsenbord open is geweest
 // (lege strook onderin). Kort verbergen en weer tonen laat iOS het scherm opnieuw meten.
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-let maxVH = window.innerHeight;
-// Echte schermhoogte als variabele: iOS rekent 100vh/100dvh in beginscherm-apps soms verkeerd uit
-const setAppH = () => document.documentElement.style.setProperty('--app-h', `${window.innerHeight}px`);
+let maxVH = window.innerHeight, lastW = window.innerWidth;
+const typing = () => !!document.activeElement?.matches?.('input, textarea, select, [contenteditable="true"]');
+// Echte schermhoogte als variabele: iOS rekent 100vh/100dvh in beginscherm-apps soms verkeerd uit.
+// Na het toetsenbord geeft iOS soms een te kleine hoogte terug (zwarte strook onderin): zonder toetsenbord
+// gebruiken we daarom altijd de grootste hoogte die we in deze stand hebben gezien.
+const setAppH = () => document.documentElement.style.setProperty('--app-h', `${typing() ? window.innerHeight : Math.max(maxVH, window.innerHeight)}px`);
 setAppH();
-addEventListener('resize', () => { maxVH = Math.max(maxVH, window.innerHeight); setAppH(); });
-addEventListener('orientationchange', () => setTimeout(setAppH, 300));
+addEventListener('resize', () => {
+  if (Math.abs(window.innerWidth - lastW) > 40) { maxVH = window.innerHeight; lastW = window.innerWidth; } // telefoon gedraaid
+  else if (!typing()) maxVH = Math.max(maxVH, window.innerHeight);
+  setAppH();
+});
+addEventListener('orientationchange', () => setTimeout(() => { maxVH = window.innerHeight; lastW = window.innerWidth; setAppH(); }, 300));
+document.addEventListener('focusout', () => setTimeout(setAppH, 120));
 function healViewport() {
   if (!standalone || maxVH - window.innerHeight <= 4) return;
   for (const el of [$('#app'), $('#auth')]) {
