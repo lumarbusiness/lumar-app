@@ -403,8 +403,8 @@ function moneyFlow(st, rc) {
   const sale = sumK('sale'), refund = sumK('refund'), other = round2(rc.receivable - sale - refund);
   const segs = [
     { key: 'bank', label: 'Op de bank', value: Math.max(0, rc.bank), color: '#4f9a6c', sub: rc.knab ? (Math.abs(rc.knab.diff) < 0.01 ? 'klopt met Knab ✓' : `Knab: ${euro(rc.knab.balance)}`) : 'zakelijke rekening', go: 'financien/bank' },
-    { key: 'stock', label: 'In horloges', value: cost(w => w.status === 'in_stock' || w.status === 'customer_returning'), color: '#b08d4f', sub: `${st.watches.filter(w => w.status === 'in_stock').length} op voorraad`, go: 'voorraad/stock' },
-    { key: 'incoming', label: 'Onderweg naar ons', value: cost(w => w.status === 'incoming'), color: '#d8c08e', sub: inc.length ? inc.map(w => w.model).slice(0, 2).join(', ') : '', go: 'voorraad/stock' },
+    { key: 'stock', label: 'Voorraad (binnen)', value: cost(w => w.status === 'in_stock' || w.status === 'customer_returning'), color: '#b08d4f', sub: `${st.watches.filter(w => w.status === 'in_stock').length} op voorraad`, go: 'voorraad/stock' },
+    { key: 'incoming', label: 'Nog te ontvangen voorraad', value: cost(w => w.status === 'incoming'), color: '#d8c08e', sub: inc.length ? `${inc.length} ${inc.length === 1 ? 'horloge' : 'horloges'} betaald, nog onderweg: ${inc.map(w => w.model).slice(0, 2).join(', ')}` : '', go: 'voorraad/stock' },
     { key: 'sale', label: 'Nog te ontvangen van kopers', value: sale, color: '#6f86c0', sub: `${pend.filter(p => p.kind === 'sale').length} verkoop${pend.filter(p => p.kind === 'sale').length === 1 ? '' : 'en'}`, go: 'financien/bank' },
     { key: 'refund', label: 'Terug van verkopers', value: refund, color: '#b67f6e', sub: 'retouren', go: 'financien/bank' },
     { key: 'other', label: 'Overig te ontvangen', value: Math.max(0, other), color: '#9a9384', sub: '', go: 'financien/bank' },
@@ -1513,7 +1513,7 @@ const pages = {
           <div class="statement">
             ${grp('Vlottende activa')}
             ${line('Voorraad horloges', euro(r.stock), '', `tegen kostprijs · ${st.watches.filter(w => ACTIVE.includes(w.status)).length} st.`)}
-            ${stockInc ? line('&nbsp;&nbsp;waarvan onderweg', euro(stockInc), 'muted-row') : ''}${stockBack > 0.004 ? line('&nbsp;&nbsp;waarvan retour van klant onderweg', euro(stockBack), 'muted-row') : ''}
+            ${stockInc ? line('&nbsp;&nbsp;waarvan nog te ontvangen (betaald, onderweg)', euro(stockInc), 'muted-row') : ''}${stockBack > 0.004 ? line('&nbsp;&nbsp;waarvan retour van klant onderweg', euro(stockBack), 'muted-row') : ''}
             ${line('Te ontvangen van kopers', euro(recvSale))}
             ${line('Te ontvangen van verkopers', euro(recvRefund), '', 'retouren')}
             ${Math.abs(recvOther) > 0.004 ? line('Overige vorderingen', euro(recvOther)) : ''}
@@ -2939,11 +2939,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 69;
-const APP_BUILD = '2026-12-28';
+const APP_VERSION = 70;
+const APP_BUILD = '2026-12-29';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [70, '2026-12-29', 'Geldstroom-balk en Balans: "Onderweg naar ons" heet nu "Nog te ontvangen voorraad" (betaalde horloges die nog onderweg zijn), en "In horloges" heet "Voorraad (binnen)".'],
   [69, '2026-12-28', 'iPhone: geen zwarte strook meer onderin na het typen. De app onthoudt de echte schermhoogte, ook als iOS na het toetsenbord een te kleine hoogte doorgeeft.'],
   [68, '2026-12-26', 'Weergaveknop in het menu: alleen Licht en Donker, netjes over de volle breedte (Auto staat bij Gegevens & app). Track & trace: Mondial Relay toegevoegd met postcodeveld, een link naar de site van de vervoerder als Ship24 nog niets heeft, en de Ship24-teller telt nu ook zendingen die vóór de teller zijn toegevoegd.'],
   [67, '2026-12-26', 'Nieuw: Balans (Financiën → Balans) met activa, passiva en kapitaal per vennoot; een geldstroom-balk op het Financieel overzicht; donkere modus (Licht/Donker/Auto, onder in het menu of bij Gegevens & app); en een commandobalk: druk Ctrl/⌘ K of tik op het vergrootglas om horloges, acties, pagina\'s en mails te zoeken. Track & trace: nieuwe pagina Voorraad → Verzendingen, meer soorten zendingen (retour naar verkoper, retour van klant, terugsturen naar klant, service) en een teller van de gratis Ship24-zendingen bij Koppelingen.'],
