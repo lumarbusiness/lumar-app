@@ -1161,7 +1161,28 @@ async function runTrack(number, carrier, postcode = '') {
   return store.invoke('lumar-track', { action: 'track', number, carrier, postcode });
 }
 // Eigen volgpagina van de vervoerder, voor als Ship24 (nog) niets heeft
-const CARRIER_PAGE = { 'Mondial Relay': 'https://www.mondialrelay.nl/zending-volgen/', 'Vinted Go': 'https://www.vinted.nl/', PostNL: 'https://jouw.postnl.nl/track-and-trace/', DHL: 'https://www.dhl.com/nl-nl/home/tracking.html', DPD: 'https://www.dpd.com/nl/nl/ontvangen/track-en-trace/', UPS: 'https://www.ups.com/track?loc=nl_NL', GLS: 'https://gls-group.com/NL/nl/pakket-volgen/' };
+const CARRIER_PAGE = { 'Mondial Relay': 'https://www.mondialrelay.nl/zending-volgen/', PostNL: 'https://jouw.postnl.nl/track-and-trace/', DHL: 'https://www.dhl.com/nl-nl/home/tracking.html', DPD: 'https://www.dpd.com/nl/nl/ontvangen/track-en-trace/', UPS: 'https://www.ups.com/track?loc=nl_NL', GLS: 'https://gls-group.com/NL/nl/pakket-volgen/' };
+// Volglink naar de site van de vervoerder, met het nummer erin waar dat kan; anders de openbare Ship24-pagina
+function carrierOf(sh) {
+  if (sh.carrier) return sh.carrier;
+  const c = String(sh.courier || '').toLowerCase();
+  return c.startsWith('postnl') ? 'PostNL' : c.startsWith('dhl') ? 'DHL' : c.startsWith('dpd') ? 'DPD' : c.startsWith('ups') ? 'UPS' : c.startsWith('gls') ? 'GLS' : c.includes('mondial') ? 'Mondial Relay' : c.startsWith('bpost') ? 'bpost' : c.startsWith('fedex') ? 'FedEx' : '';
+}
+function trackUrl(sh) {
+  const nr = encodeURIComponent(sh.number || ''), pc = encodeURIComponent(String(sh.postcode || '').replace(/\s+/g, '').toUpperCase());
+  switch (carrierOf(sh)) {
+    case 'PostNL': return `https://jouw.postnl.nl/track-and-trace/${nr}${pc ? `-NL-${pc}` : ''}`;
+    case 'DHL': return `https://www.dhl.com/nl-nl/home/tracking/tracking-parcel.html?submit=1&tracking-id=${nr}`;
+    case 'DPD': return `https://tracking.dpd.de/status/nl_NL/parcel/${nr}`;
+    case 'UPS': return `https://www.ups.com/track?loc=nl_NL&tracknum=${nr}`;
+    case 'GLS': return `https://gls-group.com/NL/nl/pakket-volgen?match=${nr}`;
+    case 'Mondial Relay': return `https://www.mondialrelay.nl/zending-volgen/?numeroExpedition=${nr}${pc ? `&codePostal=${pc}` : ''}`;
+    case 'bpost': return `https://track.bpost.cloud/btr/web/#/search?itemCode=${nr}&lang=nl`;
+    case 'FedEx': return `https://www.fedex.com/fedextrack/?trknbr=${nr}`;
+    default: return `https://www.ship24.com/tracking?p=${nr}`;
+  }
+}
+const trackLink = (sh, label) => `<button type="button" class="btn small" data-action="ext" data-url="${esc(trackUrl(sh))}" title="Open de volgpagina in een nieuw tabblad">${label || `Volg bij ${esc(carrierOf(sh) || 'Ship24')} ↗`}</button>`;
 function trackForm(watchId, shipId = null) {
   const w = watchById(watchId), cur = shipId ? itemById(shipId) : null;
   openForm({
@@ -1212,8 +1233,8 @@ function shipmentBlock(w) {
         <span class="muted small">${esc(sh.carrier || sh.courier || 'Vervoerder')} · ${esc(sh.number)} · ${esc(SHIP_DIR_SHORT[sh.dir] || 'naar ons')}${sh.note ? ` · ${esc(sh.note)}` : ''}</span></div>
       ${sh.milestone !== 'delivered' && sh.eta ? `<div class="ship-eta">Verwacht: <b>${esc(fdt2(sh.eta))}</b></div>` : ''}
       ${sh.milestone === 'delivered' && ['incoming', 'customer_returning'].includes(w.status) && SHIP_INBOUND.includes(sh.dir || 'in') ? `<div class="banner ok ship-arrive">Het pakket is bezorgd. <button class="btn small primary" data-action="arrive" data-id="${w.id}">✓ Zet als binnengekomen</button></div>` : ''}
-      ${(sh.events || []).length ? `<ol class="ship-events">${sh.events.slice(0, 5).map((e, i) => `<li class="${i === 0 ? 'now' : ''}"><b>${esc(e.status)}</b><small>${[e.location, fdt2(e.date)].filter(Boolean).map(esc).join(' · ')}</small></li>`).join('')}</ol>${sh.events.length > 5 ? `<small class="muted">En nog ${sh.events.length - 5} eerdere scans.</small>` : ''}` : `<p class="muted small">Ship24 heeft nog geen scans voor deze zending.${CARRIER_PAGE[sh.carrier] ? ` <a class="link" href="${CARRIER_PAGE[sh.carrier]}" target="_blank" rel="noopener">Volg bij ${esc(sh.carrier)} ↗</a>` : ''}</p>`}
-      <div class="row-actions"><small class="muted">Bijgewerkt ${esc(fdt2(sh.checked_at))}</small><button class="btn small" data-action="track-refresh" data-id="${sh.id}">↻ Verversen</button><button class="btn small ghost" data-action="track-edit" data-id="${sh.id}" data-watch="${w.id}">Wijzigen</button><button class="btn small ghost danger-text" data-action="track-delete" data-id="${sh.id}">Verwijderen</button></div>
+      ${(sh.events || []).length ? `<ol class="ship-events">${sh.events.slice(0, 5).map((e, i) => `<li class="${i === 0 ? 'now' : ''}"><b>${esc(e.status)}</b><small>${[e.location, fdt2(e.date)].filter(Boolean).map(esc).join(' · ')}</small></li>`).join('')}</ol>${sh.events.length > 5 ? `<small class="muted">En nog ${sh.events.length - 5} eerdere scans.</small>` : ''}` : `<p class="muted small">Ship24 heeft nog geen scans voor deze zending. Kijk op de volgpagina van de vervoerder.</p>`}
+      <div class="row-actions"><small class="muted">Bijgewerkt ${esc(fdt2(sh.checked_at))}</small>${trackLink(sh)}<button class="btn small" data-action="track-refresh" data-id="${sh.id}">↻ Verversen</button><button class="btn small ghost" data-action="track-edit" data-id="${sh.id}" data-watch="${w.id}">Wijzigen</button><button class="btn small ghost danger-text" data-action="track-delete" data-id="${sh.id}">Verwijderen</button></div>
     </div>`).join('') + `<div class="linked"><button class="btn small ghost" data-action="track-add" data-id="${w.id}">＋ Nog een zending</button></div>`;
 }
 
@@ -1392,7 +1413,7 @@ const pages = {
           <div class="photo" data-photo="${esc(w.photo_path || '')}"><span>${esc(w.brand[0])}</span>${statusChip(w.status)}</div>
           <div class="watch-body"><small class="muted">${esc(w.reference || '—')}</small><h3>${esc(w.brand)} <span>${esc(w.model)}</span></h3>
           <div class="watch-nums">${w.status === 'sold' ? `<div><small>Verkocht</small><b>${euro(w.sale_price)}</b></div><div><small>Winst</small>${signed(watchProfit(w, st.settings))}</div>` : `<div><small>Kostprijs</small><b>${euro(w.total_cost)}</b></div><div><small>Geschat</small><b>${w.estimated_value ? euro(w.estimated_value) : '—'}</b></div>`}</div>
-          ${(sh => sh && w.status !== 'sold' && (w.status === 'incoming' || sh.milestone !== 'delivered') ? `<div class="ship-mini ${sh.milestone === 'delivered' ? 'done' : ''}">📦 ${esc(sh.carrier || sh.courier || '')} · ${esc(shipLine(sh))}</div>` : '')(shipmentsOf(w.id)[0])}
+          ${(sh => sh && w.status !== 'sold' && (w.status === 'incoming' || sh.milestone !== 'delivered') ? `<button type="button" class="ship-mini ${sh.milestone === 'delivered' ? 'done' : ''}" data-action="ext" data-url="${esc(trackUrl(sh))}" title="Open de volgpagina" style="border:0;font:inherit;font-size:12px;font-weight:600;cursor:pointer">📦 ${esc(carrierOf(sh) || sh.courier || '')} · ${esc(shipLine(sh))} ↗</button>` : '')(shipmentsOf(w.id)[0])}
           <small class="muted">${days == null ? 'onderweg' : `${days} ${days === 1 ? 'dag' : 'dagen'}`}${w.purchase_platform ? ' · ' + esc(w.purchase_platform) : ''}</small></div></article>`;
       }).join('')}</div>` : empty(st.watches.length ? 'Geen horloges gevonden met dit filter.' : 'Nog geen horloges in de voorraad.', '<button class="btn primary" data-action="purchase">＋ Eerste inkoop</button>')}`;
   },
@@ -1410,7 +1431,7 @@ const pages = {
       <td><span class="chip ${MS_CLS[x.milestone] || 'ship-go'}">${esc(MILESTONE[x.milestone] || 'Onderweg')}</span></td>
       <td>${x.milestone === 'delivered' ? (x.delivered ? esc(fdt2(x.delivered)) : 'Bezorgd') : x.eta ? esc(fdt2(x.eta)) : '<span class="muted">—</span>'}</td>
       <td class="muted">${esc(fdt2(x.checked_at))}</td>
-      <td class="r"><button class="btn small" data-action="track-refresh" data-id="${x.id}" aria-label="Verversen">↻</button></td></tr>`;
+      <td class="r" style="white-space:nowrap">${trackLink(x, 'Online ↗')} <button class="btn small" data-action="track-refresh" data-id="${x.id}" aria-label="Verversen">↻</button></td></tr>`;
     setTimeout(autoRefreshShipments, 400);
     return head('Verzendingen', 'Alle pakketten met track & trace: inkopen, verkopen en retouren.', `<button class="btn" data-action="track-refresh-all">↻ Alles verversen</button><button class="btn primary" data-action="track-new">＋ Zending</button>`) + `
       <section class="stats">
@@ -2939,11 +2960,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 70;
-const APP_BUILD = '2026-12-29';
+const APP_VERSION = 71;
+const APP_BUILD = '2026-12-30';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [71, '2026-12-30', 'Track & trace: de scans van de vervoerder worden nu in het Nederlands getoond (ook Franse of Spaanse meldingen). Overal bij verzendingen kun je doorklikken naar de volgpagina van de vervoerder: bij het horloge, op de pagina Verzendingen en op de voorraadkaart.'],
   [70, '2026-12-29', 'Geldstroom-balk en Balans: "Onderweg naar ons" heet nu "Nog te ontvangen voorraad" (betaalde horloges die nog onderweg zijn), en "In horloges" heet "Voorraad (binnen)".'],
   [69, '2026-12-28', 'iPhone: geen zwarte strook meer onderin na het typen. De app onthoudt de echte schermhoogte, ook als iOS na het toetsenbord een te kleine hoogte doorgeeft.'],
   [68, '2026-12-26', 'Weergaveknop in het menu: alleen Licht en Donker, netjes over de volle breedte (Auto staat bij Gegevens & app). Track & trace: Mondial Relay toegevoegd met postcodeveld, een link naar de site van de vervoerder als Ship24 nog niets heeft, en de Ship24-teller telt nu ook zendingen die vóór de teller zijn toegevoegd.'],
@@ -3765,6 +3787,7 @@ document.addEventListener('click', async e => {
       case 'cmdk': openCommand(); break;
       case 'theme': try { localStorage.setItem(THEME_KEY, a.dataset.value); } catch {} applyTheme(); render(); break;
       case 'print-balans': window.print(); break;
+      case 'ext': window.open(a.dataset.url, '_blank', 'noopener'); break;
       case 'track-add': inDetail?.close(); trackForm(id); break;
       case 'track-new': {
         const ws = S().watches.filter(w => w.status !== 'written_off').sort((x, y) => (ACTIVE.includes(y.status) - ACTIVE.includes(x.status)) || String(y.purchase_date).localeCompare(String(x.purchase_date)));

@@ -28,6 +28,26 @@ async function courierCodes(name: string) {
   return codes.length ? codes.slice(0, 10) : undefined;
 }
 
+// Statusregels van de vervoerder (Frans, Engels, Spaans…) naar Nederlands via Gemini. Lukt het niet, dan blijft het origineel staan.
+const tCache = new Map<string, string>();
+async function toDutch(lines: string[]) {
+  const key = Deno.env.get('GEMINI_API_KEY');
+  const todo = [...new Set(lines.filter(l => l && !tCache.has(l)))];
+  if (key && todo.length) {
+    const prompt = `Vertaal deze statusregels van een pakketvervoerder naar kort, natuurlijk Nederlands (zoals PostNL het zou zeggen). Laat plaatsnamen, namen en codes ongewijzigd. Is een regel al Nederlands, laat hem dan zo. Antwoord alleen met een JSON-array van strings, in dezelfde volgorde en even lang.\n\n${JSON.stringify(todo)}`;
+    for (const model of [Deno.env.get('AI_MODEL'), 'gemini-flash-latest', 'gemini-2.5-flash', 'gemini-flash-lite-latest'].filter(Boolean)) {
+      try {
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'x-goog-api-key': key, 'content-type': 'application/json' }, body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.1, responseMimeType: 'application/json' } }), signal: AbortSignal.timeout(15000) });
+        if (!r.ok) continue;
+        const j = await r.json();
+        const arr = JSON.parse((j?.candidates?.[0]?.content?.parts || []).map((p: any) => p.text || '').join(''));
+        if (Array.isArray(arr) && arr.length === todo.length) { todo.forEach((l, i) => tCache.set(l, String(arr[i] || l))); break; }
+      } catch { /* volgende model proberen */ }
+    }
+  }
+  return lines.map(l => tCache.get(l) || l);
+}
+
 Deno.serve(async req => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
@@ -44,7 +64,9 @@ Deno.serve(async req => {
     const t = j?.data?.trackings?.[0] || {};
     const sh = t.shipment || {};
     const events = (t.events || []).map((e: any) => ({ date: e.occurrenceDatetime || e.datetime || null, status: e.status || '', location: e.location || '', milestone: e.statusMilestone || '', courier: e.courierCode || '' }))
-      .sort((a: any, b: any) => String(b.date).localeCompare(String(a.date)));
+      .sort((a: any, b: any) => String(b.date).localeCompare(String(a.date))).slice(0, 40);
+    const nl = await toDutch(events.map((e: any) => e.status));
+    events.forEach((e: any, i: number) => { if (nl[i] && nl[i] !== e.status) { e.status_orig = e.status; e.status = nl[i]; } });
     return json({
       number,
       trackerId: t.tracker?.trackerId || null,
