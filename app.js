@@ -94,6 +94,8 @@ function fieldHtml(f) {
   }
   else if (f.type === 'checkbox') return `<label class="field check ${f.wide ? 'wide' : ''}" data-field="${f.name}"><input name="${f.name}" type="checkbox" ${v ? 'checked' : ''}> ${esc(f.label)}</label>`;
   else input = `<input name="${f.name}" type="${f.type || 'text'}" value="${esc(v)}" placeholder="${esc(f.placeholder || '')}" ${req} ${f.list ? `list="dl-${f.name}"` : ''}>${f.list ? `<datalist id="dl-${f.name}">${f.list.map(x => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}`;
+  // Veld met een klein vinkje eronder ("Weet ik nog niet") in plaats van een los vakje ernaast
+  if (f.unknown) return `<div class="field ${f.wide ? 'wide' : ''}" data-field="${f.name}"><span>${esc(f.label)}</span>${input}<label style="display:flex;align-items:center;gap:7px;margin-top:6px;font-size:13px;font-weight:500;color:var(--muted);cursor:pointer;width:max-content"><input type="checkbox" name="${f.unknown.name}" style="width:16px;height:16px;min-height:0;margin:0;padding:0;flex:none;accent-color:var(--gold)" ${f.unknown.value ? 'checked' : ''}>${esc(f.unknown.label)}</label></div>`;
   return `<label class="field ${f.wide ? 'wide' : ''}" data-field="${f.name}"><span>${esc(f.label)}</span>${input}${f.hint ? `<small>${esc(f.hint)}</small>` : ''}</label>`;
 }
 
@@ -135,6 +137,13 @@ function openForm({ eyebrow = '', title, intro = '', fields, submit = 'Opslaan',
       const vis = !!f.show(d);
       el.hidden = !vis;
       el.querySelectorAll('input,select,textarea').forEach(i => { i.disabled = !vis; });
+    }
+    for (const f of fields) if (f.unknown) {
+      const cb = form.elements[f.unknown.name], inp = form.elements[f.name]; if (!cb || !inp) continue;
+      const hid = !!inp.closest('[data-field]')?.hidden;
+      if (cb.checked) inp.value = '';
+      inp.disabled = hid || cb.checked; cb.disabled = hid;
+      inp.placeholder = cb.checked ? (f.unknown.placeholder || 'Weet ik nog niet') : (f.placeholder || '');
     }
     onInput?.(formValues(form), form);
   };
@@ -231,10 +240,8 @@ function purchaseForm(opts = {}) {
       { name: 'brand', label: 'Merk', type: 'html', show: d => d.mode === 'single', html: `<label class="field"><span>Merk</span><select name="brand">${brandOptions(pre.brand || '')}</select></label>` },
       { name: 'model', label: 'Model', type: 'html', show: d => d.mode === 'single', html: `<label class="field"><span>Model</span><select name="model">${modelOptions(pre.brand || '', pre.model || '')}</select></label>` },
       { name: 'reference', label: 'Referentienummer', value: pre.reference, show: d => d.mode === 'single' },
-      { name: 'serial', label: 'Serienummer', show: d => d.mode === 'single' && !d.serial_later },
-      { name: 'serial_later', label: 'Serienummer weet ik nog niet: later invullen', type: 'checkbox', show: d => d.mode === 'single' && !d.serial },
-      { name: 'year', label: 'Bouwjaar', placeholder: 'bv. 2019 of ca. 1975', show: d => d.mode === 'single' && !d.year_unknown },
-      { name: 'year_unknown', label: 'Bouwjaar weet ik nog niet', type: 'checkbox', show: d => d.mode === 'single' && !d.year },
+      { name: 'serial', label: 'Serienummer', show: d => d.mode === 'single', unknown: { name: 'serial_later', label: 'Weet ik nog niet · later invullen', placeholder: 'Later invullen' } },
+      { name: 'year', label: 'Bouwjaar', placeholder: 'bv. 2019 of ca. 1975', show: d => d.mode === 'single', unknown: { name: 'year_unknown', label: 'Weet ik nog niet', placeholder: 'Onbekend' } },
       { name: 'condition', label: 'Staat', type: 'select', options: ['', 'Nieuw', 'Als nieuw', 'Zeer goed', 'Goed', 'Redelijk', 'Defect / voor onderdelen'], show: d => d.mode === 'single' },
       { name: 'box_papers', label: 'Box & papieren', type: 'select', options: [['', '—'], ...Object.entries(BOX_PAPERS)], show: d => d.mode === 'single' },
       { type: 'section', label: 'Inkoop' },
@@ -258,6 +265,10 @@ function purchaseForm(opts = {}) {
       { name: 'alloc_other', label: 'Overige kosten verdelen', type: 'select', options: [['proportional', 'Naar verhouding van de prijs'], ['equal', 'Gelijk per horloge']], show: d => d.mode === 'batch' && d.allocation !== 'manual' },
       { name: 'rows', type: 'html', wide: true, show: d => d.mode === 'batch', html: `<div class="batch"><div class="batch-head"><span>Horloges in deze bestelling</span><button type="button" class="btn small" data-addrow>＋ Horloge</button></div><div class="batch-cols"><span></span><span>Merk</span><span>Model</span><span>Referentie</span><span>Prijs (bon)</span><span>Waarde</span><span class="c-disc">Korting</span><span class="c-share">Kosten</span><span>Foto</span><span>Kostprijs</span><span></span></div><div class="batch-rows">${watchFields(0)}${watchFields(1)}</div><div class="batch-sum muted"></div></div>` },
       { name: 'status', label: 'Status', type: 'select', options: [['incoming', 'Onderweg'], ['in_stock', 'Al binnen / op voorraad']] },
+      { type: 'section', name: 'ship_sec', label: 'Verzending (optioneel)', show: d => d.status === 'incoming' },
+      { name: 'ship_carrier', label: 'Vervoerder', type: 'select', options: CARRIERS, show: d => d.status === 'incoming' },
+      { name: 'ship_number', label: 'Trackingnummer', placeholder: 'Leeg laten als je het nog niet hebt', show: d => d.status === 'incoming' },
+      { name: 'ship_postcode', label: 'Postcode ontvanger', placeholder: 'bv. 1906 EW', hint: 'Nodig bij Mondial Relay, soms bij PostNL', show: d => d.status === 'incoming' && !!d.ship_number && ['Mondial Relay', 'PostNL', ''].includes(d.ship_carrier) },
       { name: 'payment', label: 'Betaling', type: 'select', options: paymentOptions },
       { name: 'paid_by', label: 'Betaald door', type: 'select', options: partners(), value: store.user?.name, show: d => d.payment === 'private' },
       { name: 'vat_scheme', label: 'Btw-regeling bij verkoop', type: 'select', options: [['margin', 'Margeregeling (gekocht van particulier)'], ['none', 'Geen btw']], show: () => vatOn(S().settings) },
@@ -266,7 +277,16 @@ function purchaseForm(opts = {}) {
       { name: 'notes', label: 'Notities', type: 'textarea', wide: true, show: d => d.mode === 'single' },
     ],
     onInput: (d, form) => { form.closest('dialog').classList.toggle('xl', d.mode === 'batch'); updateBatch(d, form); },
-    onSubmit: async (d, form) => { if (!d.receipt && opts.receipt_path) d._receipt_path = opts.receipt_path; const r = d.mode === 'batch' ? await saveBatch(d, form) : await saveSingle(d); if (r !== false) await opts.after?.(r); return r; },
+    onSubmit: async (d, form) => {
+      if (!d.receipt && opts.receipt_path) d._receipt_path = opts.receipt_path;
+      const r = d.mode === 'batch' ? await saveBatch(d, form) : await saveSingle(d);
+      if (r !== false) {
+        saved = true; clearDraft();
+        if (d.status === 'incoming' && String(d.ship_number || '').trim()) await addShipmentsFor(r, d);
+        await opts.after?.(r);
+      }
+      return r;
+    },
   });
   const rowsEl = $('.batch-rows', f.form);
   f.form.addEventListener('change', async e => {
@@ -287,7 +307,11 @@ function purchaseForm(opts = {}) {
   if (opts.values) {
     const el = f.form.elements;
     if (opts.values.mode) { el.mode.value = opts.values.mode; f.form.dispatchEvent(new Event('input', { bubbles: true })); }
-    for (const [k, v] of Object.entries(opts.values)) if (k !== 'mode' && el[k] && v !== undefined && v !== null && v !== '') el[k].value = v;
+    for (const [k, v] of Object.entries(opts.values)) {
+      if (k === 'mode' || !el[k] || v === undefined || v === null || v === '') continue;
+      if (el[k].type === 'checkbox') el[k].checked = !!v; else el[k].value = v;
+      if (k === 'status' || k === 'payment') f.form.dispatchEvent(new Event('input', { bubbles: true }));
+    }
   }
   if (opts.rows?.length) {
     rowsEl.innerHTML = opts.rows.map((_, i) => watchFields(i)).join('');
@@ -296,10 +320,60 @@ function purchaseForm(opts = {}) {
       $('.b-brand', row).innerHTML = brandOptions(r.brand || ''); $('.b-brand', row).value = r.brand || '';
       $('.b-model', row).innerHTML = modelOptions(r.brand || '', r.model || ''); $('.b-model', row).value = r.model || '';
       $('.b-ref', row).value = r.reference || ''; if (r.price != null) $('.b-price', row).value = r.price;
+      if (r.est) $('.b-est', row).value = r.est; if (r.disc) $('.b-disc', row).value = r.disc; if (r.share) $('.b-share', row).value = r.share;
     });
   }
   if (opts.values || opts.rows) { f.form.dispatchEvent(new Event('input', { bubbles: true })); updateBatch(formValues(f.form), f.form); }
+
+  // ── Concept: bewaren als je het venster sluit, zodat je later verder kunt ──
+  let saved = false;
+  const footer = $('footer', f.form);
+  footer.insertAdjacentHTML('afterbegin', '<button type="button" class="btn ghost left" data-draft title="Bewaar wat je hebt ingevuld en ga later verder">Bewaren als concept</button>');
+  $('[data-draft]', footer).onclick = () => { if (saveDraft(f.form, opts.receipt_path)) toast('Concept bewaard. Open "Horloge inkopen" om verder te gaan.'); else toast('Er is nog niets ingevuld'); saved = true; f.dlg.close(); };
+  f.dlg.addEventListener('close', () => { if (!saved && saveDraft(f.form, opts.receipt_path)) toast('Je inkoop is bewaard als concept'); });
+  const dr = getDraft();
+  if (dr && !opts.values && !opts.rows && !opts.prefill && !opts.receipt_path) {
+    const ago = Math.round((Date.now() - dr.at) / 60000);
+    const when = ago < 1 ? 'net' : ago < 60 ? `${ago} min geleden` : ago < 1440 ? `${Math.round(ago / 60)} uur geleden` : new Date(dr.at).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' });
+    const what = dr.values.mode === 'batch' ? (k => `bundel (${k} ${k === 1 ? 'horloge' : 'horloges'} ingevuld)`)(dr.rows.filter(r => r.brand || r.price).length) : [dr.prefill?.brand, dr.prefill?.model].filter(Boolean).join(' ') || 'inkoop';
+    $('.grid', f.form).insertAdjacentHTML('beforebegin', `<div class="banner" data-draftbar style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px"><span style="flex:1;min-width:180px">Je hebt nog een concept: <b>${esc(what)}</b> <span class="muted">(${esc(when)})</span></span><button type="button" class="btn small primary" data-draftgo>Verder met concept</button><button type="button" class="btn small ghost" data-draftdel>Weggooien</button></div>`);
+    $('[data-draftgo]', f.form).onclick = () => { saved = true; f.dlg.close(); purchaseForm({ ...opts, values: dr.values, rows: dr.values.mode === 'batch' ? dr.rows : null, prefill: dr.prefill, receipt_path: opts.receipt_path || dr.receipt_path || null, fromDraft: true }); };
+    $('[data-draftdel]', f.form).onclick = () => { clearDraft(); $('[data-draftbar]', f.form).remove(); toast('Concept weggegooid'); };
+  }
+  if (opts.fromDraft) toast('Concept geopend. Foto\'s en bestanden moet je opnieuw kiezen.');
   return f;
+}
+
+// Concept van een inkoop (alleen op dit apparaat; foto's en bestanden worden niet bewaard)
+const DRAFT_KEY = () => `lumar-purchase-draft-${store.user?.name || 'x'}`;
+function getDraft() { try { const d = JSON.parse(localStorage.getItem(DRAFT_KEY()) || 'null'); return d && d.values ? d : null; } catch { return null; } }
+function clearDraft() { try { localStorage.removeItem(DRAFT_KEY()); } catch {} }
+function saveDraft(form, receipt_path = null) {
+  const v = {};
+  for (const el of form.elements) {
+    if (!el.name || el.type === 'file' || el.type === 'hidden') continue;
+    v[el.name] = el.type === 'checkbox' ? el.checked : el.value;
+  }
+  const rows = [...form.querySelectorAll('.batch-row')].map(r => ({ brand: $('.b-brand', r).value.replace('__new', ''), model: $('.b-model', r).value.replace('__new', ''), reference: $('.b-ref', r).value, price: $('.b-price', r).value, est: $('.b-est', r).value, disc: $('.b-disc', r).value, share: $('.b-share', r).value }));
+  const brand = String(v.brand || '').replace('__new', ''), model = String(v.model || '').replace('__new', '');
+  delete v.brand; delete v.model;
+  const filled = brand || model || ['reference', 'serial', 'year', 'seller', 'seller_b', 'reference_no', 'paid_total', 'purchase_price', 'extra_costs', 'estimated_value', 'notes', 'ship_number'].some(k => String(v[k] || '').trim())
+    || (v.mode === 'batch' && rows.some(r => r.brand || r.price));
+  if (!filled) return false;
+  try { localStorage.setItem(DRAFT_KEY(), JSON.stringify({ at: Date.now(), values: v, rows, prefill: { brand, model }, receipt_path })); return true; } catch { return false; }
+}
+
+// Trackingnummer dat bij de inkoop is ingevuld: zending aanmaken voor het horloge (of alle horloges van de bundel)
+async function addShipmentsFor(r, d) {
+  const wids = r.table === 'watches' ? [r.id] : S().watches.filter(w => w.batch_id === r.id).map(w => w.id);
+  if (!wids.length) return;
+  const number = String(d.ship_number).replace(/\s+/g, '').toUpperCase();
+  const isNew = !shipLog().some(x => x.number === number);
+  let t = null;
+  if (!isNew || shipUsage().left > 0) { try { t = await runTrack(number, d.ship_carrier, d.ship_postcode); } catch (e) { toast(`Inkoop opgeslagen, maar het trackingnummer kon niet worden uitgelezen: ${e.message}`, 'bad'); } }
+  if (t && isNew) logShipNumber(t.number);
+  for (const wid of wids) await saveItem('shipment', null, { watch_id: wid, carrier: d.ship_carrier || '', dir: 'in', note: '', postcode: d.ship_postcode || '', number: t?.number || number, trackerId: t?.trackerId || null, milestone: t?.milestone || 'pending', eta: t?.eta || null, delivered: t?.delivered || null, courier: t?.courier || '', events: t?.events || [], checked_at: t ? new Date().toISOString() : null });
+  if (!t && isNew && shipUsage().left <= 0) toast('Zending opgeslagen. Het gratis maximum van Ship24 is bereikt, dus de status wordt nog niet uitgelezen.');
 }
 
 // ───────────── Bankmutatie bekijken / bewerken ─────────────
@@ -2960,11 +3034,12 @@ async function loadDevices() {
 }
 // ───────────── Versie van de app ─────────────
 // Wordt bij elke update samen met CACHE in sw.js opgehoogd
-const APP_VERSION = 71;
+const APP_VERSION = 72;
 const APP_BUILD = '2026-12-30';
 let latestVersion = null, versionChecked = false;
 // Laatste updates (nieuwste bovenaan)
 const CHANGELOG = [
+  [72, '2026-12-30', 'Inkoop: trackingnummer meteen invullen bij een inkoop die nog onderweg is; "Weet ik nog niet" staat nu als klein vinkje onder serienummer en bouwjaar; een half ingevulde inkoop wordt bewaard als concept (ook als je het venster sluit) en je gaat later verder met "Verder met concept". Foto kiezen uit OneDrive toont nu voorbeeldfoto\'s in plaats van alleen bestandsnamen.'],
   [71, '2026-12-30', 'Track & trace: de scans van de vervoerder worden nu in het Nederlands getoond (ook Franse of Spaanse meldingen). Overal bij verzendingen kun je doorklikken naar de volgpagina van de vervoerder: bij het horloge, op de pagina Verzendingen en op de voorraadkaart.'],
   [70, '2026-12-29', 'Geldstroom-balk en Balans: "Onderweg naar ons" heet nu "Nog te ontvangen voorraad" (betaalde horloges die nog onderweg zijn), en "In horloges" heet "Voorraad (binnen)".'],
   [69, '2026-12-28', 'iPhone: geen zwarte strook meer onderin na het typen. De app onthoudt de echte schermhoogte, ook als iOS na het toetsenbord een te kleine hoogte doorgeeft.'],
@@ -3526,7 +3601,20 @@ function odPick({ kind = 'receipts', any = false } = {}) {
       if (!data) { $('.odp-list', dlg).innerHTML = '<li class="muted">Laden…</li>'; return; }
       const lm = odLinkMap();
       const items = (data.children || []).filter(okType).sort((a, b) => (b.folder - a.folder) || a.name.localeCompare(b.name, 'nl'));
-      $('.odp-list', dlg).innerHTML = items.length ? items.map(f => { const l = lm.get(f.id); return `<li data-odp-id="${esc(f.id)}" data-odp-name="${esc(f.name)}" data-odp-folder="${f.folder ? 1 : ''}"><span class="ficon">${fileIcon(f)}</span><div><b>${esc(f.name)}</b><small class="muted">${f.folder ? `${f.childCount ?? ''} items` : `${fileSize(f.size)}${f.modified ? ' · ' + new Date(f.modified).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' }) : ''}`}${l ? ` · <span class="od-linked">🔗 ${esc(l.map(x => x.label).join(', '))}</span>` : ''}</small></div>${f.folder ? '<span class="chev">›</span>' : ''}</li>`; }).join('') : `<li class="muted">${results ? 'Niets gevonden.' : 'Deze map heeft geen passende bestanden.'}</li>`;
+      // Foto's als raster met voorbeeldfoto, mappen (en andere bestanden) als lijst erboven
+      const isPic = f => !f.folder && (/^image\//.test(f.mime || '') || /\.(heic|heif|jpe?g|png|webp)$/i.test(f.name));
+      const pics = items.filter(isPic);
+      if (pics.length && (kind === 'photos' || pics.some(f => f.thumb))) {
+        const tile = f => { const l = lm.get(f.id); return `<div data-odp-id="${esc(f.id)}" data-odp-name="${esc(f.name)}" title="${esc(f.name)}" style="cursor:pointer;border-radius:10px;overflow:hidden;border:1px solid var(--line);background:var(--card, #fff);position:relative;min-width:0">
+          ${f.thumb ? `<img src="${esc(f.thumb)}" loading="lazy" alt="" style="width:100%;aspect-ratio:1;object-fit:cover;display:block;background:rgba(127,127,127,.12)">` : `<div style="aspect-ratio:1;display:grid;place-items:center;font-size:28px;background:rgba(127,127,127,.12)">${fileIcon(f)}</div>`}
+          ${l ? `<span title="${esc(l.map(x => x.label).join(', '))}" style="position:absolute;top:6px;right:6px;background:rgba(0,0,0,.6);color:#fff;border-radius:999px;font-size:11px;padding:2px 7px">🔗</span>` : ''}
+          <small class="muted" style="display:block;padding:5px 7px;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(f.name)}</small></div>`; };
+        const rest = items.filter(f => !isPic(f));
+        $('.odp-list', dlg).innerHTML = rest.map(f => `<li data-odp-id="${esc(f.id)}" data-odp-name="${esc(f.name)}" data-odp-folder="${f.folder ? 1 : ''}"><span class="ficon">${fileIcon(f)}</span><div><b>${esc(f.name)}</b><small class="muted">${f.folder ? `${f.childCount ?? ''} items` : fileSize(f.size)}</small></div>${f.folder ? '<span class="chev">›</span>' : ''}</li>`).join('')
+          + `<li style="display:block;padding:10px;cursor:default;background:none;border-bottom:0"><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px">${pics.map(tile).join('')}</div></li>`;
+        return;
+      }
+      $('.odp-list', dlg).innerHTML = items.length ? items.map(f => { const l = lm.get(f.id); return `<li data-odp-id="${esc(f.id)}" data-odp-name="${esc(f.name)}" data-odp-folder="${f.folder ? 1 : ''}"><span class="ficon">${f.thumb ? `<img src="${esc(f.thumb)}" loading="lazy" alt="" style="width:36px;height:36px;object-fit:cover;border-radius:6px;display:block">` : fileIcon(f)}</span><div><b>${esc(f.name)}</b><small class="muted">${f.folder ? `${f.childCount ?? ''} items` : `${fileSize(f.size)}${f.modified ? ' · ' + new Date(f.modified).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' }) : ''}`}${l ? ` · <span class="od-linked">🔗 ${esc(l.map(x => x.label).join(', '))}</span>` : ''}</small></div>${f.folder ? '<span class="chev">›</span>' : ''}</li>`; }).join('') : `<li class="muted">${results ? 'Niets gevonden.' : 'Deze map heeft geen passende bestanden.'}</li>`;
     };
     const open = async id => { draw(); if (!od.cache[id]) { try { od.cache[id] = await store.invoke('lumar-integrations', { action: 'od-list', itemId: id || undefined }); } catch (e) { toast(e.message, 'bad'); } } draw(); };
     $('.search', dlg).addEventListener('keydown', async e => {
@@ -3542,8 +3630,8 @@ function odPick({ kind = 'receipts', any = false } = {}) {
       const c = t.closest('[data-odp-crumb]'); if (c) { stack = stack.slice(0, +c.dataset.odpCrumb + 1); open(stack[stack.length - 1].id); return; }
       const li = t.closest('[data-odp-id]'); if (!li) return;
       if (li.dataset.odpFolder) { results = null; stack.push({ id: li.dataset.odpId, name: li.dataset.odpName }); open(li.dataset.odpId); return; }
-      li.classList.add('busy'); li.querySelector('small').textContent = 'Ophalen uit OneDrive…';
-      try { picked = await store.invoke('lumar-integrations', { action: 'od-import', itemId: li.dataset.odpId, kind, any }); picked.od_id = li.dataset.odpId; odRows = null; dlg.close(); }
+      li.classList.add('busy'); li.style.opacity = '.6'; li.style.pointerEvents = 'none'; li.querySelector('small').textContent = 'Ophalen uit OneDrive…';
+      try { picked = await store.invoke('lumar-integrations', { action: 'od-import', itemId: li.dataset.odpId, kind, any }); picked.od_id = li.dataset.odpId; picked.thumb = li.querySelector('img')?.src || null; odRows = null; dlg.close(); }
       catch (err) { toast(err.message, 'bad'); draw(); }
     });
     loadOdLinks().then(draw).catch(() => {});
@@ -3554,7 +3642,7 @@ function setOdFile(input, f) {
   Object.assign(input.dataset, { odpath: f.path, odname: f.name, odmime: f.mime, odsize: String(f.size || 0) });
   input.value = '';
   const chip = input.closest('.field')?.querySelector('.od-chosen');
-  if (chip) { chip.hidden = false; chip.innerHTML = `☁ <b>${esc(f.name)}</b> uit OneDrive <button type="button" class="link" data-odclear>wissen</button>`; }
+  if (chip) { chip.hidden = false; chip.innerHTML = `<span style="display:inline-flex;align-items:center;gap:8px;vertical-align:middle">${f.thumb ? `<img src="${esc(f.thumb)}" alt="" style="width:44px;height:44px;object-fit:cover;border-radius:8px;border:1px solid var(--line)">` : '☁'}<span><b>${esc(f.name)}</b> uit OneDrive <button type="button" class="link" data-odclear>wissen</button></span></span>`; }
 }
 // klikken op "Uit OneDrive" (vóór de label-klik die anders de verkenner opent)
 document.addEventListener('click', async e => {
@@ -3565,7 +3653,9 @@ document.addEventListener('click', async e => {
     const lab = b.closest('.b-photo'), inp = $('.b-photo-in', lab);
     const f = await odPick({ kind: 'photos' }); if (!f) return;
     inp.value = ''; Object.assign(inp.dataset, { odpath: f.path, odname: f.name, odmime: f.mime, odsize: String(f.size || 0) });
-    lab.classList.add('has'); lab.title = `${f.name} (OneDrive)`; return;
+    lab.classList.add('has'); lab.title = `${f.name} (OneDrive)`;
+    if (f.thumb) { const sp = lab.querySelector('span'); if (sp) sp.innerHTML = `<img src="${esc(f.thumb)}" alt="" style="width:24px;height:24px;object-fit:cover;border-radius:5px;display:block">`; }
+    return;
   }
   const inp = b.closest('.field')?.querySelector(`input[type=file][name="${b.dataset.odpick}"]`);
   const f = await odPick({ kind: b.dataset.kind, any: !!b.dataset.any }); if (f && inp) setOdFile(inp, f);

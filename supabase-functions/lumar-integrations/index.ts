@@ -38,14 +38,16 @@ Deno.serve(async req => {
         const sel = 'id,name,size,folder,file,lastModifiedDateTime,webUrl,parentReference';
         const [item, kids] = await Promise.all([
           graph(token, `/me/drive/${ref}?$select=${sel}`),
-          graph(token, `/me/drive/${ref}/children?$select=${sel}&$top=500`),
+          // met kleine voorbeeldfoto's; lukt dat niet, dan gewoon zonder
+          graph(token, `/me/drive/${ref}/children?$select=${sel}&$expand=thumbnails&$top=500`).catch(() => graph(token, `/me/drive/${ref}/children?$select=${sel}&$top=500`)),
         ]);
         return json({ item: slim(item), children: (kids.value || []).map(slim) });
       }
       case 'od-search': {
         const token = await msToken(db);
         const q = String(body.q || '').replace(/'/g, "''").slice(0, 100);
-        const res = await graph(token, `/me/drive/root/search(q='${encodeURIComponent(q)}')?$select=id,name,size,folder,file,lastModifiedDateTime,webUrl,parentReference&$top=100`);
+        const base = `/me/drive/root/search(q='${encodeURIComponent(q)}')?$select=id,name,size,folder,file,lastModifiedDateTime,webUrl,parentReference&$top=100`;
+        const res = await graph(token, `${base}&$expand=thumbnails`).catch(() => graph(token, base));
         return json({ children: (res.value || []).map(slim) });
       }
       case 'od-download': {
@@ -131,7 +133,7 @@ async function graph(token: string, path: string, init: RequestInit = {}) {
   if (!r.ok) throw new HttpError(r.status === 404 ? 404 : 400, j?.error?.message || `OneDrive-fout ${r.status}`);
   return j;
 }
-const slim = (i: any) => ({ id: i.id, name: i.name, size: i.size, folder: !!i.folder, childCount: i.folder?.childCount, mime: i.file?.mimeType, modified: i.lastModifiedDateTime, webUrl: i.webUrl, parentId: i.parentReference?.id, path: i.parentReference?.path });
+const slim = (i: any) => ({ id: i.id, name: i.name, size: i.size, folder: !!i.folder, childCount: i.folder?.childCount, mime: i.file?.mimeType, modified: i.lastModifiedDateTime, webUrl: i.webUrl, parentId: i.parentReference?.id, path: i.parentReference?.path, thumb: i.thumbnails?.[0]?.medium?.url || i.thumbnails?.[0]?.small?.url || null });
 
 async function msToken(db: ReturnType<typeof admin>) {
   const { data: row } = await db.from('integrations').select('*').eq('provider', 'onedrive').maybeSingle();
